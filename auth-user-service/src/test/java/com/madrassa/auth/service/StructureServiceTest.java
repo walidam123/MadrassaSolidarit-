@@ -1,0 +1,140 @@
+package com.madrassa.auth.service;
+
+import com.madrassa.auth.dto.StructureResponse;
+import com.madrassa.auth.dto.StructureStatusRequest;
+import com.madrassa.auth.entity.BeneficiaryStructure;
+import com.madrassa.auth.entity.User;
+import com.madrassa.auth.exception.BadRequestException;
+import com.madrassa.auth.exception.ConflictException;
+import com.madrassa.auth.exception.NotFoundException;
+import com.madrassa.auth.messaging.StructureEventPublisher;
+import com.madrassa.auth.repository.BeneficiaryStructureRepository;
+import com.madrassa.auth.repository.UserRepository;
+import com.madrassa.common.enums.StructureType;
+import com.madrassa.common.enums.ValidationStatus;
+import com.madrassa.common.event.StructureValidatedEvent;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class StructureServiceTest {
+
+    @Mock
+    private BeneficiaryStructureRepository structureRepository;
+    @Mock
+    private UserRepository userRepository;
+    @Mock
+    private StructureEventPublisher eventPublisher;
+
+    @InjectMocks
+    private StructureService structureService;
+
+    private final UUID structureId = UUID.randomUUID();
+    private final UUID adminId = UUID.randomUUID();
+    private BeneficiaryStructure structure;
+    private User owner;
+
+    @BeforeEach
+    void setUp() {
+        structure = new BeneficiaryStructure();
+        structure.setId(structureId);
+        structure.setName("Ecole Atlas");
+        structure.setType(StructureType.SCHOOL);
+        structure.setValidationStatus(ValidationStatus.PENDING);
+
+        owner = new User();
+        owner.setId(UUID.randomUUID());
+        owner.setEmail("omar@ecole.ma");
+    }
+
+    @Test
+    void approve_setsApproved_andPublishesEvent() {
+        when(structureRepository.findById(structureId)).thenReturn(Optional.of(structure));
+        when(userRepository.findByStructureId(structureId)).thenReturn(Optional.of(owner));
+
+        StructureResponse res = structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.APPROVED, null), adminId);
+
+        assertEquals(ValidationStatus.APPROVED, res.validationStatus());
+        assertEquals(ValidationStatus.APPROVED, structure.getValidationStatus());
+        verify(structureRepository).save(structure);
+
+        ArgumentCaptor<StructureValidatedEvent> captor = ArgumentCaptor.forClass(StructureValidatedEvent.class);
+        verify(eventPublisher).publish(captor.capture());
+        StructureValidatedEvent event = captor.getValue();
+        assertNotNull(event.eventId());
+        assertEquals(structureId, event.structureId());
+        assertEquals(owner.getId(), event.userId());
+        assertEquals("omar@ecole.ma", event.contactEmail());
+        assertEquals(ValidationStatus.APPROVED, event.status());
+        assertEquals(adminId, event.adminId());
+        assertNull(event.rejectionReason());
+    }
+
+    @Test
+    void reject_withReason_setsRejected_andPublishesEvent() {
+        when(structureRepository.findById(structureId)).thenReturn(Optional.of(structure));
+        when(userRepository.findByStructureId(structureId)).thenReturn(Optional.of(owner));
+
+        StructureResponse res = structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.REJECTED, "Justificatif illisible"), adminId);
+
+        assertEquals(ValidationStatus.REJECTED, res.validationStatus());
+        assertEquals("Justificatif illisible", res.rejectionReason());
+
+        ArgumentCaptor<StructureValidatedEvent> captor = ArgumentCaptor.forClass(StructureValidatedEvent.class);
+        verify(eventPublisher).publish(captor.capture());
+        assertEquals(ValidationStatus.REJECTED, captor.getValue().status());
+        assertEquals("Justificatif illisible", captor.getValue().rejectionReason());
+    }
+
+    @Test
+    void reject_withoutReason_isBadRequest() {
+        assertThrows(BadRequestException.class, () -> structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.REJECTED, "  "), adminId));
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    void targetStatusPending_isBadRequest() {
+        assertThrows(BadRequestException.class, () -> structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.PENDING, null), adminId));
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    void unknownStructure_isNotFound() {
+        when(structureRepository.findById(structureId)).thenReturn(Optional.empty());
+        assertThrows(NotFoundException.class, () -> structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.APPROVED, null), adminId));
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    void alreadyProcessedStructure_isConflict() {
+        structure.approve();
+        when(structureRepository.findById(structureId)).thenReturn(Optional.of(structure));
+
+        assertThrows(ConflictException.class, () -> structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.REJECTED, "trop tard"), adminId));
+        verify(structureRepository, never()).save(any());
+        verify(eventPublisher, never()).publish(any());
+    }
+}

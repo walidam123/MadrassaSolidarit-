@@ -1,0 +1,59 @@
+package com.madrassa.auth.security;
+
+import com.madrassa.auth.entity.User;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.UUID;
+
+/** Emission et validation des Access Tokens JWT (HS256). */
+@Service
+public class JwtService {
+
+    public static final String CLAIM_ROLE = "role";
+    public static final String CLAIM_STRUCTURE_STATUS = "structureStatus";
+
+    private final SecretKey key;
+    private final JwtProperties properties;
+
+    public JwtService(JwtProperties properties) {
+        this.properties = properties;
+        this.key = Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Claims : sub (UUID utilisateur), role, structureStatus (beneficiaires uniquement), exp. */
+    public String generateAccessToken(User user) {
+        Instant now = Instant.now();
+        var builder = Jwts.builder()
+                .id(UUID.randomUUID().toString())
+                .subject(String.valueOf(user.getId()))
+                .claim(CLAIM_ROLE, user.getRole().name())
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(Duration.ofMinutes(properties.accessTokenMinutes()))));
+        if (user.getStructure() != null) {
+            builder.claim(CLAIM_STRUCTURE_STATUS, user.getStructure().getValidationStatus().name());
+        }
+        return builder.signWith(key, Jwts.SIG.HS256).compact();
+    }
+
+    /**
+     * Verifie signature + expiration et retourne les claims.
+     *
+     * @throws JwtException si le token est invalide, falsifie ou expire
+     */
+    public Claims parse(String token) {
+        return Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+    }
+
+    public long accessTokenTtlSeconds() {
+        return Duration.ofMinutes(properties.accessTokenMinutes()).toSeconds();
+    }
+}

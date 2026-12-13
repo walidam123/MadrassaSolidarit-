@@ -1,0 +1,19 @@
+package com.madrassa.auth.dto;
+
+import com.madrassa.common.enums.StructureType;
+import com.madrassa.common.enums.ValidationStatus;
+
+import java.util.UUID;
+
+public record StructureResponse(
+        UUID id,
+        String name,
+        StructureType type,
+        String region,
+        String province,
+        String city,
+        String address,
+        String documentUrl,
+        ValidationStatus validationStatus,
+        String rejectionReason) {
+}

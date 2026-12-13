@@ -131,6 +131,7 @@ services:
       CONFIG_SERVER_URL: http://config-server:8888
       EUREKA_URL: http://discovery-server:8761/eureka/
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
     depends_on:
       config-server:
         condition: service_healthy
@@ -138,6 +139,38 @@ services:
         condition: service_healthy
     ports:
       - "8080:8080"
+
+  auth-user-service:
+    <<: *java-service
+    container_name: madrassa-auth-user-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: auth-user-service
+    environment:
+      <<: *java-env
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      DB_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-madrassa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-madrassa_dev}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@madrassa.ma}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@12345}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8081:8081"
 
 networks:
   madrassa-net:
