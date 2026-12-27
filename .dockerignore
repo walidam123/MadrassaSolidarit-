@@ -3,3 +3,9 @@ target/
 .git/
 .idea/
 docs/
+.env
+.env.*
+frontend-react/.env
+frontend-react/.env.*
+frontend-react/node_modules/
+frontend-react/dist/

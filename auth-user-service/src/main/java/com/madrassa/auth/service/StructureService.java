@@ -1,7 +1,10 @@
 package com.madrassa.auth.service;
 
+import com.madrassa.auth.client.MediaClient;
+import com.madrassa.auth.client.MediaSummary;
 import com.madrassa.auth.dto.StructureResponse;
 import com.madrassa.auth.dto.StructureStatusRequest;
+import com.madrassa.auth.dto.UpdateStructureRequest;
 import com.madrassa.auth.dto.UserMapper;
 import com.madrassa.auth.entity.BeneficiaryStructure;
 import com.madrassa.auth.entity.User;
@@ -19,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -27,12 +31,14 @@ public class StructureService {
     private final BeneficiaryStructureRepository structureRepository;
     private final UserRepository userRepository;
     private final StructureEventPublisher eventPublisher;
+    private final MediaClient mediaClient;
 
     public StructureService(BeneficiaryStructureRepository structureRepository, UserRepository userRepository,
-                            StructureEventPublisher eventPublisher) {
+                            StructureEventPublisher eventPublisher, MediaClient mediaClient) {
         this.structureRepository = structureRepository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
+        this.mediaClient = mediaClient;
     }
 
     @Transactional(readOnly = true)
@@ -46,6 +52,7 @@ public class StructureService {
     /**
      * CU-25 / RF-04 : l'admin approuve ou rejette (avec motif) une structure PENDING,
      * puis l'evenement {@code structure.validated} est publie sur Kafka.
+     * L'approbation exige au moins un justificatif PDF depose dans media-service.
      */
     @Transactional
     public StructureResponse updateStatus(UUID structureId, StructureStatusRequest req, UUID adminId) {
@@ -64,6 +71,11 @@ public class StructureService {
         }
 
         if (target == ValidationStatus.APPROVED) {
+            MediaSummary media = mediaClient.summary(structureId);
+            if (media == null || media.documentCount() < 1) {
+                throw new ConflictException(
+                        "Approbation impossible : la structure n'a depose aucun justificatif PDF");
+            }
             structure.approve();
         } else {
             structure.reject(req.reason().trim());
@@ -83,5 +95,43 @@ public class StructureService {
                 LocalDateTime.now()));
 
         return UserMapper.toResponse(structure);
+    }
+
+    /**
+     * CU-13 : mise a jour par la structure elle-meme. Les champs "legaux" (nom, type) d'une structure
+     * deja validee declenchent une revalidation (retour a PENDING) ; les autres champs restent libres.
+     */
+    @Transactional
+    public StructureResponse updateByOwner(User owner, UpdateStructureRequest req) {
+        BeneficiaryStructure s = owner.getStructure();
+        String newName = req.name().trim();
+        boolean legalChange = !Objects.equals(s.getName(), newName) || s.getType() != req.type();
+
+        s.setName(newName);
+        s.setType(req.type());
+        s.setRegion(req.region().trim());
+        s.setProvince(req.province());
+        s.setCity(req.city().trim());
+        s.setAddress(req.address());
+        s.setDescription(req.description());
+
+        if (legalChange && s.getValidationStatus() == ValidationStatus.APPROVED) {
+            s.markPending();
+        }
+        return UserMapper.toResponse(structureRepository.save(s));
+    }
+
+    /**
+     * Nouveau justificatif depose ou retire : une structure APPROVED repasse en revalidation et une
+     * structure REJECTED est resoumise (PENDING). Sans effet sur une structure deja PENDING.
+     */
+    @Transactional
+    public StructureResponse requestRevalidation(User owner) {
+        BeneficiaryStructure s = owner.getStructure();
+        if (s.getValidationStatus() != ValidationStatus.PENDING) {
+            s.markPending();
+            structureRepository.save(s);
+        }
+        return UserMapper.toResponse(s);
     }
 }

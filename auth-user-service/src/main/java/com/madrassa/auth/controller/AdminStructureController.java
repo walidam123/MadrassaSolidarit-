@@ -23,8 +23,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/admin/structures")
-@PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "Administration des structures", description = "Reserve au role ADMIN")
+@Tag(name = "Administration des structures", description = "Validation ADMIN et consultation LOGISTICS")
 public class AdminStructureController {
 
     private final StructureService structureService;
@@ -34,12 +33,14 @@ public class AdminStructureController {
     }
 
     @GetMapping
-    @Operation(summary = "Liste paginee des structures (filtre optionnel par statut, ex. PENDING)")
+    @PreAuthorize("hasAnyRole('ADMIN','LOGISTICS')")
+    @Operation(summary = "Liste paginee des structures (filtre optionnel par statut, ex. PENDING ou APPROVED)")
     public Page<StructureResponse> list(@RequestParam(required = false) ValidationStatus status, Pageable pageable) {
         return structureService.list(status, pageable);
     }
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Approuve ou rejette une structure ; publie l'evenement Kafka structure.validated")
     public StructureResponse updateStatus(@PathVariable UUID id,
                                           @Valid @RequestBody StructureStatusRequest request,

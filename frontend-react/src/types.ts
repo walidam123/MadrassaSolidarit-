@@ -1,0 +1,245 @@
+export type Role = 'DONOR' | 'BENEFICIARY' | 'LOGISTICS' | 'ADMIN';
+export type StructureType = 'SCHOOL' | 'ASSOCIATION';
+export type ValidationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type PriorityLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+export type NeedStatus = 'OPEN' | 'PARTIALLY_COVERED' | 'SATISFIED' | 'CLOSED' | 'CANCELLED';
+export type ItemCondition = 'NEW' | 'GOOD_CONDITION';
+export type MaterialDonationStatus = 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'IN_COLLECTION' | 'DISTRIBUTED';
+export type PayPalDonationStatus = 'INITIATED' | 'PENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
+export type CollectionStatus = 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export const MOROCCAN_REGIONS = [
+  'Tanger-Tétouan-Al Hoceïma',
+  'L’Oriental',
+  'Fès-Meknès',
+  'Rabat-Salé-Kénitra',
+  'Béni Mellal-Khénifra',
+  'Casablanca-Settat',
+  'Marrakech-Safi',
+  'Drâa-Tafilalet',
+  'Souss-Massa',
+  'Guelmim-Oued Noun',
+  'Laâyoune-Sakia El Hamra',
+  'Dakhla-Oued Ed-Dahab',
+] as const;
+
+export interface Page<T> {
+  content: T[];
+  totalElements: number;
+  totalPages: number;
+  number: number;
+  size: number;
+}
+
+export interface StructureResponse {
+  id: string;
+  name: string;
+  type: StructureType;
+  region: string;
+  province?: string;
+  city: string;
+  address?: string;
+  description?: string;
+  documentUrl?: string;
+  validationStatus: ValidationStatus;
+  rejectionReason?: string;
+}
+
+export interface UserResponse {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string;
+  role: Role;
+  enabled: boolean;
+  structure?: StructureResponse | null;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  expiresIn: number;
+  user: UserResponse;
+}
+
+export interface CategoryResponse {
+  id: string;
+  name: string;
+  description?: string;
+  active: boolean;
+}
+
+export interface NeedResponse {
+  id: string;
+  beneficiaryStructureId: string;
+  beneficiaryStructureName?: string | null;
+  categoryId: string;
+  categoryName: string;
+  title: string;
+  description?: string;
+  requiredQuantity: number;
+  coveredQuantity: number;
+  remainingQuantity: number;
+  acceptsFinancial: boolean;
+  targetAmount?: number | null;
+  collectedAmount: number;
+  remainingAmount?: number | null;
+  region: string;
+  province?: string;
+  city: string;
+  priority: PriorityLevel;
+  status: NeedStatus;
+  createdAt?: string;
+}
+
+export interface MaterialDonationResponse {
+  id: string;
+  donorId: string;
+  needId?: string | null;
+  categoryId: string;
+  description: string;
+  condition: ItemCondition;
+  proposedQuantity: number;
+  acceptedQuantity?: number | null;
+  pickupCity: string;
+  status: MaterialDonationStatus;
+  createdAt?: string;
+}
+
+export interface PayPalOrderResponse {
+  donationId: string;
+  orderId: string;
+  status: PayPalDonationStatus;
+  amount: number;
+  currency: string;
+  equivalentMad: number;
+}
+
+export interface PayPalDonationResponse {
+  id: string;
+  orderId: string;
+  captureId?: string | null;
+  status: PayPalDonationStatus;
+  amount: number;
+  currency: string;
+  equivalentMad?: number | null;
+  paidAt?: string | null;
+  receiptId?: string | null;
+  receiptNumber?: string | null;
+  receiptUrl?: string | null;
+}
+
+export interface CollectionResponse {
+  id: string;
+  title: string;
+  scheduledDate: string;
+  pickupZone: string;
+  coordinatorId: string;
+  status: CollectionStatus;
+  donationIds: string[];
+  createdAt?: string;
+}
+
+export interface ReceptionConfirmationDto {
+  id: string;
+  receivedQuantity: number;
+  receivedAt: string;
+  comment?: string;
+  confirmedByUserId: string;
+}
+
+export interface DistributionResponse {
+  id: string;
+  donationId: string;
+  needId?: string | null;
+  beneficiaryStructureId: string;
+  allocatedQuantity: number;
+  sourceType: string;
+  distributionDate: string;
+  confirmed: boolean;
+  confirmation?: ReceptionConfirmationDto | null;
+}
+
+export interface PublicImpactSummary {
+  totalNeeds: number;
+  satisfiedNeeds: number;
+  openNeeds: number;
+  validatedStructures: number;
+  totalMaterialUnits: number;
+  totalPaypalAmountMad: number;
+  confirmedDeliveries: number;
+}
+
+export interface AuditLogResponse {
+  id: string;
+  entityType: string;
+  entityId: string;
+  oldStatus?: string | null;
+  newStatus: string;
+  actorId?: string | null;
+  changedAt: string;
+  comment?: string | null;
+}
+
+export interface DailySnapshotResponse {
+  snapshotDate: string;
+  region: string;
+  categoryName: string;
+  satisfiedNeedsCount: number;
+  pendingNeedsCount: number;
+  totalMaterialUnits: number;
+  totalPaypalAmount: number;
+}
+
+export interface DashboardResponse {
+  totalNeeds: number;
+  openNeeds: number;
+  partiallyCoveredNeeds: number;
+  satisfiedNeeds: number;
+  validatedStructures: number;
+  rejectedStructures: number;
+  completedPaypalDonations: number;
+  acceptedMaterialDonations: number;
+  confirmedDeliveries: number;
+  totalMaterialUnits: number;
+  totalPaypalAmountMad: number;
+  byRegion: Array<{ region: string; totalNeeds: number; satisfiedNeeds: number; openNeeds: number }>;
+  byCategory: Array<{ categoryName: string; totalNeeds: number; coveredUnits: number; collectedMad: number }>;
+  dailySnapshots: DailySnapshotResponse[];
+  recentAuditLogs: AuditLogResponse[];
+}
+
+export type MediaType = 'IMAGE' | 'DOCUMENT';
+
+export interface MediaFileResponse {
+  id: string;
+  structureId: string;
+  type: MediaType;
+  originalName: string;
+  contentType: string;
+  size: number;
+  primaryImage: boolean;
+  uploadedAt: string;
+  downloadUrl: string;
+}
+
+export interface MediaSummaryResponse {
+  imageCount: number;
+  documentCount: number;
+}
+
+export interface ReceiptVerificationResponse {
+  valid: boolean;
+  receiptNumber: string;
+  issuedAt: string;
+  amount: number;
+  currency: string;
+  equivalentMad?: number | null;
+  amountInWords: string;
+  donorInitials: string;
+  destination: string;
+  paypalCaptureRef: string;
+  status: string;
+}

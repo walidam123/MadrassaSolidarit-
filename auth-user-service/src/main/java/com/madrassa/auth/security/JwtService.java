@@ -20,6 +20,10 @@ public class JwtService {
 
     public static final String CLAIM_ROLE = "role";
     public static final String CLAIM_STRUCTURE_STATUS = "structureStatus";
+    public static final String CLAIM_STRUCTURE_ID = "structureId";
+    public static final String CLAIM_STRUCTURE_NAME = "structureName";
+    public static final String CLAIM_NAME = "name";
+    public static final String CLAIM_EMAIL = "email";
 
     private final SecretKey key;
     private final JwtProperties properties;
@@ -36,10 +40,20 @@ public class JwtService {
                 .id(UUID.randomUUID().toString())
                 .subject(String.valueOf(user.getId()))
                 .claim(CLAIM_ROLE, user.getRole().name())
+                // Nom et email : utilises par donation-service pour personnaliser les recus
+                .claim(CLAIM_NAME, (nz(user.getFirstName()) + " " + nz(user.getLastName())).trim())
+                .claim(CLAIM_EMAIL, nz(user.getEmail()))
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(Duration.ofMinutes(properties.accessTokenMinutes()))));
         if (user.getStructure() != null) {
             builder.claim(CLAIM_STRUCTURE_STATUS, user.getStructure().getValidationStatus().name());
+            if (user.getStructure().getId() != null) {
+                // Necessaire a need-service pour rattacher un besoin a sa structure
+                builder.claim(CLAIM_STRUCTURE_ID, user.getStructure().getId().toString());
+            }
+            if (user.getStructure().getName() != null) {
+                builder.claim(CLAIM_STRUCTURE_NAME, user.getStructure().getName());
+            }
         }
         return builder.signWith(key, Jwts.SIG.HS256).compact();
     }
@@ -51,6 +65,10 @@ public class JwtService {
      */
     public Claims parse(String token) {
         return Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
     }
 
     public long accessTokenTtlSeconds() {

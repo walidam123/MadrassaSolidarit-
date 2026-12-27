@@ -125,7 +125,8 @@ public class AuthService {
         });
     }
 
-    private AuthResponse issueTokens(User user) {
+    /** Emet un nouveau couple de jetons (apres connexion, changement de mot de passe ou d'email). */
+    public AuthResponse issueTokens(User user) {
         String access = jwtService.generateAccessToken(user);
 
         RefreshToken refresh = new RefreshToken();
@@ -144,15 +145,17 @@ public class AuthService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private static BeneficiaryStructure toStructure(StructureRequest r) {
+    /** Conversion partagee avec l'administration des comptes. */
+    public static BeneficiaryStructure toStructure(StructureRequest r) {
         BeneficiaryStructure s = new BeneficiaryStructure();
-        s.setName(r.name());
+        s.setName(r.name().trim());
         s.setType(r.type());
         s.setRegion(r.region());
         s.setProvince(r.province());
         s.setCity(r.city());
         s.setAddress(r.address());
         s.setDocumentUrl(r.documentUrl());
+        s.setDescription(r.description());
         s.setValidationStatus(ValidationStatus.PENDING);
         return s;
     }

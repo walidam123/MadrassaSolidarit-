@@ -39,6 +39,15 @@ public class BeneficiaryStructure extends BaseEntity {
     @Column(name = "rejection_reason", length = 500)
     private String rejectionReason;
 
+    @Column(length = 2000)
+    private String description;
+
+    /** Revalidation : la structure repasse en attente de controle administratif. */
+    public void markPending() {
+        this.validationStatus = ValidationStatus.PENDING;
+        this.rejectionReason = null;
+    }
+
     /** Regle metier : approuve la structure et efface un eventuel ancien motif de rejet. */
     public void approve() {
         this.validationStatus = ValidationStatus.APPROVED;
@@ -67,6 +76,8 @@ public class BeneficiaryStructure extends BaseEntity {
     public void setDocumentUrl(String documentUrl) { this.documentUrl = documentUrl; }
     public ValidationStatus getValidationStatus() { return validationStatus; }
     public void setValidationStatus(ValidationStatus validationStatus) { this.validationStatus = validationStatus; }
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
     public String getRejectionReason() { return rejectionReason; }
     public void setRejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; }
 }

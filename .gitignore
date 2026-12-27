@@ -3,8 +3,11 @@ target/
 *.iml
 .vscode/
 .env
-*.log
-
 .env.*
+!.env.example
+frontend-react/.env
+frontend-react/.env.*
+!frontend-react/.env.example
+*.log
 frontend-react/node_modules/
 frontend-react/dist/

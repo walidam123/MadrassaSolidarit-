@@ -14,6 +14,7 @@ public record StructureResponse(
         String city,
         String address,
         String documentUrl,
+        String description,
         ValidationStatus validationStatus,
         String rejectionReason) {
 }

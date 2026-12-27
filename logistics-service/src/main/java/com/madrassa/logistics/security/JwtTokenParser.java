@@ -1,0 +1,33 @@
+package com.madrassa.logistics.security;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+/** Verifie signature + expiration d'un JWT (meme secret HS256 que auth-user-service). */
+@Component
+public class JwtTokenParser {
+
+    private final SecretKey key;
+
+    public JwtTokenParser(@Value("${jwt.secret}") String secret) {
+        this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** @throws io.jsonwebtoken.JwtException si le token est invalide ou expire */
+    public AuthenticatedUser parse(String token) {
+        Claims c = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+        String structureId = c.get("structureId", String.class);
+        return new AuthenticatedUser(
+                UUID.fromString(c.getSubject()),
+                c.get("role", String.class),
+                structureId == null ? null : UUID.fromString(structureId),
+                c.get("structureStatus", String.class));
+    }
+}

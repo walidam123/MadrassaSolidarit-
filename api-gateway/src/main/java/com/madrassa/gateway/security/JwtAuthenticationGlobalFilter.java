@@ -45,7 +45,9 @@ public class JwtAuthenticationGlobalFilter implements GlobalFilter, Ordered {
 
     /** Routes publiques en lecture seule (visiteurs : CdCF, acteur "Visiteur"). */
     private static final List<String> PUBLIC_GET = List.of(
-            "/api/needs/**", "/api/categories/**", "/api/analytics/public/**");
+            "/api/needs/**", "/api/categories/**", "/api/analytics/public/**",
+            "/api/donations/receipts/verify/**",
+            "/api/media/files/**", "/api/media/structures/**");
 
     private final AntPathMatcher matcher = new AntPathMatcher();
     private final SecretKey key;

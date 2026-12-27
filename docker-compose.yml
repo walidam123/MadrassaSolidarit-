@@ -40,7 +40,27 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-madrassa} -d postgres"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 60s
+    networks:
+      - madrassa-net
+
+  mongo:
+    image: mongo:7
+    container_name: madrassa-mongo
+    restart: unless-stopped
+    mem_limit: 384m
+    command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25", "--quiet"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/27017'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
     networks:
       - madrassa-net
 
@@ -92,10 +112,10 @@ services:
       - "8888:8888"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8888/actuator/health | grep -q UP"]
-      interval: 15s
+      interval: 10s
       timeout: 5s
-      retries: 10
-      start_period: 40s
+      retries: 15
+      start_period: 60s
 
   discovery-server:
     <<: *java-service
@@ -112,10 +132,10 @@ services:
       - "8761:8761"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health | grep -q UP"]
-      interval: 15s
+      interval: 10s
       timeout: 5s
-      retries: 10
-      start_period: 40s
+      retries: 15
+      start_period: 60s
 
   api-gateway:
     <<: *java-service
@@ -172,10 +192,181 @@ services:
     ports:
       - "8081:8081"
 
+  need-service:
+    <<: *java-service
+    container_name: madrassa-need-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: need-service
+    environment:
+      <<: *java-env
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      DB_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-madrassa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-madrassa_dev}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8082:8082"
+
+  donation-service:
+    <<: *java-service
+    container_name: madrassa-donation-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: donation-service
+    environment:
+      <<: *java-env
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      DB_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-madrassa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-madrassa_dev}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
+      # PayPal Sandbox : a definir dans un fichier .env (jamais commite)
+      PAYPAL_CLIENT_ID: ${PAYPAL_CLIENT_ID:-}
+      PAYPAL_CLIENT_SECRET: ${PAYPAL_CLIENT_SECRET:-}
+      PAYPAL_MODE: ${PAYPAL_MODE:-sandbox}
+      PAYPAL_WEBHOOK_ID: ${PAYPAL_WEBHOOK_ID:-}
+      PUBLIC_VERIFY_BASE_URL: ${PUBLIC_VERIFY_BASE_URL:-http://localhost:8080}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8083:8083"
+
+  logistics-service:
+    <<: *java-service
+    container_name: madrassa-logistics-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: logistics-service
+    environment:
+      <<: *java-env
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      DB_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-madrassa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-madrassa_dev}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8084:8084"
+
+  analytics-audit-service:
+    <<: *java-service
+    container_name: madrassa-analytics-audit-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: analytics-audit-service
+    environment:
+      <<: *java-env
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      DB_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-madrassa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-madrassa_dev}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    ports:
+      - "8085:8085"
+
+  media-service:
+    <<: *java-service
+    container_name: madrassa-media-service
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MODULE: media-service
+    environment:
+      <<: *java-env
+      SPRING_PROFILES_ACTIVE: docker
+      CONFIG_SERVER_URL: http://config-server:8888
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      MONGO_HOST: mongo
+      MONGO_PORT: 27017
+      MONGO_DB: db_media
+      JWT_SECRET: ${JWT_SECRET:-madrassa-solidarite-dev-secret-key-change-me-in-production-0123456789}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      discovery-server:
+        condition: service_healthy
+    ports:
+      - "8086:8086"
+
+  frontend-react:
+    build:
+      context: ./frontend-react
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+        VITE_PAYPAL_CLIENT_ID: ${VITE_PAYPAL_CLIENT_ID:-test}
+    container_name: madrassa-frontend
+    restart: unless-stopped
+    mem_limit: 64m
+    depends_on:
+      - api-gateway
+    ports:
+      - "5173:80"
+    networks:
+      - madrassa-net
+
 networks:
   madrassa-net:
     driver: bridge
 
 volumes:
   postgres-data:
+  mongo-data:
   kafka-data:

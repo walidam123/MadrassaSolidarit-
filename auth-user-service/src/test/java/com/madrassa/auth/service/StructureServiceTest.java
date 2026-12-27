@@ -1,7 +1,10 @@
 package com.madrassa.auth.service;
 
+import com.madrassa.auth.client.MediaClient;
+import com.madrassa.auth.client.MediaSummary;
 import com.madrassa.auth.dto.StructureResponse;
 import com.madrassa.auth.dto.StructureStatusRequest;
+import com.madrassa.auth.dto.UpdateStructureRequest;
 import com.madrassa.auth.entity.BeneficiaryStructure;
 import com.madrassa.auth.entity.User;
 import com.madrassa.auth.exception.BadRequestException;
@@ -42,6 +45,8 @@ class StructureServiceTest {
     private UserRepository userRepository;
     @Mock
     private StructureEventPublisher eventPublisher;
+    @Mock
+    private MediaClient mediaClient;
 
     @InjectMocks
     private StructureService structureService;
@@ -67,6 +72,7 @@ class StructureServiceTest {
     @Test
     void approve_setsApproved_andPublishesEvent() {
         when(structureRepository.findById(structureId)).thenReturn(Optional.of(structure));
+        when(mediaClient.summary(structureId)).thenReturn(new MediaSummary(2, 1));
         when(userRepository.findByStructureId(structureId)).thenReturn(Optional.of(owner));
 
         StructureResponse res = structureService.updateStatus(
@@ -136,5 +142,48 @@ class StructureServiceTest {
                 structureId, new StructureStatusRequest(ValidationStatus.REJECTED, "trop tard"), adminId));
         verify(structureRepository, never()).save(any());
         verify(eventPublisher, never()).publish(any());
+    }
+
+    @Test
+    void approve_withoutPdfDocument_isConflict() {
+        when(structureRepository.findById(structureId)).thenReturn(Optional.of(structure));
+        when(mediaClient.summary(structureId)).thenReturn(new MediaSummary(3, 0));
+
+        assertThrows(ConflictException.class, () -> structureService.updateStatus(
+                structureId, new StructureStatusRequest(ValidationStatus.APPROVED, null), adminId));
+        assertEquals(ValidationStatus.PENDING, structure.getValidationStatus());
+        verify(eventPublisher, never()).publish(any());
+    }
+
+    private User ownerWithStructure() {
+        owner.setStructure(structure);
+        when(structureRepository.save(any(BeneficiaryStructure.class))).thenAnswer(inv -> inv.getArgument(0));
+        return owner;
+    }
+
+    @Test
+    void updateByOwner_changingNameOfApprovedStructure_triggersRevalidation() {
+        structure.approve();
+        StructureResponse res = structureService.updateByOwner(ownerWithStructure(), new UpdateStructureRequest(
+                "Ecole Atlas II", StructureType.SCHOOL, "Souss-Massa", null, "Agadir", null, "desc"));
+        assertEquals(ValidationStatus.PENDING, res.validationStatus());
+        assertEquals("Ecole Atlas II", res.name());
+    }
+
+    @Test
+    void updateByOwner_changingOnlyFreeFields_keepsApprovedStatus() {
+        structure.approve();
+        StructureResponse res = structureService.updateByOwner(ownerWithStructure(), new UpdateStructureRequest(
+                "Ecole Atlas", StructureType.SCHOOL, "Souss-Massa", "Agadir-Ida", "Agadir", "Rue 5", "Nouvelle description"));
+        assertEquals(ValidationStatus.APPROVED, res.validationStatus());
+        assertEquals("Nouvelle description", res.description());
+    }
+
+    @Test
+    void requestRevalidation_rejectedStructure_isResubmitted() {
+        structure.reject("illisible");
+        StructureResponse res = structureService.requestRevalidation(ownerWithStructure());
+        assertEquals(ValidationStatus.PENDING, res.validationStatus());
+        assertNull(res.rejectionReason());
     }
 }

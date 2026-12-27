@@ -18,6 +18,7 @@ public final class UserMapper {
             return null;
         }
         return new StructureResponse(s.getId(), s.getName(), s.getType(), s.getRegion(), s.getProvince(),
-                s.getCity(), s.getAddress(), s.getDocumentUrl(), s.getValidationStatus(), s.getRejectionReason());
+                s.getCity(), s.getAddress(), s.getDocumentUrl(), s.getDescription(), s.getValidationStatus(),
+                s.getRejectionReason());
     }
 }
