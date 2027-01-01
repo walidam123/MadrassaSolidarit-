@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Building2, CheckCircle2, ClipboardCheck, PlusCircle, School, XCircle } from 'lucide-react';
-import { authApi, logisticsApi, needsApi } from '../api/services';
+import { AlertTriangle, Building2, CheckCircle2, ClipboardCheck, Loader2, PlusCircle, School, XCircle } from 'lucide-react';
+import { authApi, logisticsApi, mediaApi, needsApi } from '../api/services';
 import { extractErrorMessage } from '../api/http';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { StatusBadge } from '../components/StatusBadge';
 import { StructureMediaManager } from '../components/StructureMediaManager';
+import { ImagePickerField } from '../components/ImagePickerField';
+import { PaginationBar } from '../components/PaginationBar';
 import {
   MOROCCAN_REGIONS,
   type CategoryResponse,
@@ -17,6 +20,7 @@ import {
 
 export const BeneficiarySpacePage: React.FC = () => {
   const { user, refreshProfile } = useAuth();
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const structure = user?.structure;
   const isApproved = structure?.validationStatus === 'APPROVED';
@@ -27,10 +31,20 @@ export const BeneficiarySpacePage: React.FC = () => {
 
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [myNeeds, setMyNeeds] = useState<NeedResponse[]>([]);
-  const [distributions, setDistributions] = useState<DistributionResponse[]>([]);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [needsPage, setNeedsPage] = useState(0);
+  const [needsSize, setNeedsSize] = useState(5);
+  const [needsTotal, setNeedsTotal] = useState(0);
+  const [needsTotalPages, setNeedsTotalPages] = useState(0);
 
-  // Publish Need form (RF-06)
+  const [needImages, setNeedImages] = useState<Record<string, string | null>>({});
+  const [distributions, setDistributions] = useState<DistributionResponse[]>([]);
+  const [distPage, setDistPage] = useState(0);
+  const [distSize, setDistSize] = useState(5);
+  const [distTotal, setDistTotal] = useState(0);
+  const [distTotalPages, setDistTotalPages] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+
+  // Publish Need form
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
@@ -41,6 +55,7 @@ export const BeneficiarySpacePage: React.FC = () => {
   const [city, setCity] = useState(structure?.city || '');
   const [acceptsFinancial, setAcceptsFinancial] = useState(true);
   const [targetAmount, setTargetAmount] = useState<number>(3000);
+  const [needImage, setNeedImage] = useState<File | null>(null);
   const [publishing, setPublishing] = useState(false);
 
   // Structure edit state
@@ -53,10 +68,11 @@ export const BeneficiarySpacePage: React.FC = () => {
   const [structDesc, setStructDesc] = useState(structure?.description || '');
   const [savingStructure, setSavingStructure] = useState(false);
 
-  // Confirmation reception inline state (RF-24 / CU-17)
+  // Confirmation reception inline state
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [receivedQty, setReceivedQty] = useState<number>(1);
   const [confirmComment, setConfirmComment] = useState('');
+  const [confirmingBusy, setConfirmingBusy] = useState(false);
 
   useEffect(() => {
     if (structure) {
@@ -71,37 +87,88 @@ export const BeneficiarySpacePage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [structure?.id]);
 
-  const loadAll = useCallback(async () => {
+  const loadBase = useCallback(async () => {
     try {
       await refreshProfile();
-      const [cats, distPage] = await Promise.all([
-        needsApi.listCategories(),
-        logisticsApi.listDistributions({ size: 50 }),
-      ]);
+      const cats = await needsApi.listCategories();
       setCategories(cats);
       if (cats.length > 0) {
         setCategoryId((prev) => prev || cats[0].id);
       }
-      setDistributions(distPage.content);
-      if (structure?.id) {
-        const needsPage = await needsApi.search({ structureId: structure.id, size: 50 });
-        setMyNeeds(needsPage.content);
-      }
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
     }
-  }, [refreshProfile, structure?.id]);
+  }, [refreshProfile, toast]);
+
+  const loadNeeds = useCallback(async () => {
+    if (!structure?.id) return;
+    try {
+      const res = await needsApi.search({ structureId: structure.id, page: needsPage, size: needsSize });
+      setMyNeeds(res.content);
+      setNeedsTotal(res.totalElements);
+      setNeedsTotalPages(res.totalPages);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    }
+  }, [structure?.id, needsPage, needsSize, toast]);
+
+  const loadDistributions = useCallback(async () => {
+    try {
+      const res = await logisticsApi.listDistributions({ page: distPage, size: distSize });
+      setDistributions(res.content);
+      setDistTotal(res.totalElements);
+      setDistTotalPages(res.totalPages);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    }
+  }, [distPage, distSize, toast]);
+
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadBase(), loadNeeds(), loadDistributions()]);
+  }, [loadBase, loadNeeds, loadDistributions]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    loadBase();
+  }, [loadBase]);
+
+  useEffect(() => {
+    loadNeeds();
+  }, [loadNeeds]);
+
+  useEffect(() => {
+    loadDistributions();
+  }, [loadDistributions]);
+
+  useEffect(() => {
+    const missing = myNeeds.map((n) => n.id).filter((id) => !(id in needImages));
+    if (missing.length === 0) return;
+    let active = true;
+    Promise.all(
+      missing.map(async (id) => {
+        try {
+          const files = await mediaApi.listForNeed(id);
+          return [id, files[0] ? mediaApi.publicFileUrl(files[0].id) : null] as const;
+        } catch {
+          return [id, null] as const;
+        }
+      })
+    ).then((entries) => {
+      if (active) setNeedImages((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [myNeeds, needImages]);
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!needImage) {
+      toast.error('Veuillez ajouter une image d’illustration pour votre besoin scolaire.');
+      return;
+    }
     setPublishing(true);
-    setFeedback(null);
     try {
-      await needsApi.create({
+      const created = await needsApi.create({
         title,
         description: description || undefined,
         categoryId,
@@ -113,13 +180,19 @@ export const BeneficiarySpacePage: React.FC = () => {
         city,
         priority,
       });
+      try {
+        await mediaApi.uploadNeedImage(created.id, needImage);
+        toast.success('Votre besoin scolaire et son image ont été publiés !');
+      } catch {
+        toast.info('Votre besoin a été publié, mais son image n’a pas pu être envoyée.');
+      }
       setTitle('');
       setDescription('');
-      setFeedback({ type: 'ok', text: 'Votre besoin scolaire a été publié avec succès !' });
+      setNeedImage(null);
       await loadAll();
       setTab('needs');
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
     } finally {
       setPublishing(false);
     }
@@ -128,7 +201,6 @@ export const BeneficiarySpacePage: React.FC = () => {
   const handleUpdateStructure = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingStructure(true);
-    setFeedback(null);
     try {
       const updated = await authApi.updateMyStructure({
         name: structName,
@@ -140,33 +212,35 @@ export const BeneficiarySpacePage: React.FC = () => {
         description: structDesc || undefined,
       });
       await refreshProfile();
-      setFeedback({
-        type: 'ok',
-        text:
-          updated.validationStatus === 'PENDING' && isApproved
-            ? 'Modifications enregistrées. Suite au changement de dénomination ou de type légal, votre structure a été soumise à revalidation administrative.'
-            : 'Les informations de votre établissement ont été mises à jour avec succès.',
-      });
+      if (updated.validationStatus === 'PENDING' && isApproved) {
+        toast.info(
+          'Modifications enregistrées. Suite au changement du nom ou du type officiel, votre structure repasse en validation.'
+        );
+      } else {
+        toast.success('Les informations de votre établissement ont été mises à jour.');
+      }
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
     } finally {
       setSavingStructure(false);
     }
   };
 
-  const handleCancelNeed = async (needId: string) => {
-    setFeedback(null);
+  const handleCancelNeed = async (need: NeedResponse) => {
+    if (!window.confirm(`Annuler définitivement le besoin « ${need.title} » ?`)) {
+      return;
+    }
     try {
-      await needsApi.cancel(needId);
-      setFeedback({ type: 'ok', text: 'Le besoin a été annulé.' });
+      await needsApi.cancel(need.id);
+      toast.success('Le besoin a été annulé.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
     }
   };
 
   const handleConfirmReception = async (distId: string) => {
-    setFeedback(null);
+    setConfirmingBusy(true);
     try {
       await logisticsApi.confirmReception(distId, {
         receivedQuantity: receivedQty,
@@ -174,30 +248,33 @@ export const BeneficiarySpacePage: React.FC = () => {
       });
       setConfirmingId(null);
       setConfirmComment('');
-      setFeedback({
-        type: 'ok',
-        text: 'Réception confirmée ! Événement Kafka logistics.delivery.confirmed publié.',
-      });
+      toast.success('Réception confirmée ! Merci pour votre retour.');
       await loadAll();
+      setSyncing(true);
+      window.setTimeout(() => loadAll(), 2000);
+      window.setTimeout(() => {
+        loadAll();
+        setSyncing(false);
+      }, 5000);
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setConfirmingBusy(false);
     }
   };
 
   const satisfiedCount = myNeeds.filter((n) => n.status === 'SATISFIED').length;
-  const openCount = myNeeds.filter((n) => n.status === 'OPEN' || n.status === 'PARTIALLY_COVERED').length;
   const pendingDistCount = distributions.filter((d) => !d.confirmed).length;
 
   return (
     <div className="space-y-6">
-      {/* Header & Structure Status Banner (RG-01) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
             Espace Structure — {structure?.name || 'Mon établissement'}
           </h1>
           <p className="text-xs text-slate-500">
-            Publiez vos demandes scolaires, gérez vos photos & justificatifs PDF, et confirmez la réception finale.
+            Publiez vos besoins illustrés, gérez vos justificatifs PDF et confirmez la réception des dons livrés.
           </p>
         </div>
 
@@ -209,7 +286,7 @@ export const BeneficiarySpacePage: React.FC = () => {
             }`}
           >
             <School className="h-3.5 w-3.5" />
-            Mes Besoins ({myNeeds.length})
+            Mes Besoins ({needsTotal})
           </button>
           <button
             onClick={() => setTab('publish')}
@@ -227,7 +304,12 @@ export const BeneficiarySpacePage: React.FC = () => {
             }`}
           >
             <ClipboardCheck className="h-3.5 w-3.5" />
-            Livraisons ({pendingDistCount})
+            Livraisons
+            {pendingDistCount > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {pendingDistCount}
+              </span>
+            )}
           </button>
           <button
             onClick={() => setTab('structure')}
@@ -246,11 +328,10 @@ export const BeneficiarySpacePage: React.FC = () => {
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
             <div>
-              <p className="font-bold">Dossier en attente de validation administrative (RG-01)</p>
+              <p className="font-bold">Dossier en attente de validation administrative</p>
               <p className="mt-0.5">
-                Assurez-vous d’avoir déposé au moins un justificatif PDF dans l’onglet{' '}
-                <strong>Ma structure & Documents</strong>. Dès validation (<code>APPROVED</code>), reconnectez-vous
-                pour publier vos besoins.
+                Vérifiez que vous avez bien déposé au moins un justificatif PDF dans l’onglet{' '}
+                <strong>Ma structure & Documents</strong>. Dès validation, vous pourrez publier vos besoins.
               </p>
             </div>
           </div>
@@ -267,10 +348,10 @@ export const BeneficiarySpacePage: React.FC = () => {
           <div className="flex items-start gap-3">
             <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
             <div>
-              <p className="font-bold">Structure rejetée par l’administration</p>
+              <p className="font-bold">Dossier refusé par l’administration</p>
               <p className="mt-0.5">
                 Motif : {structure.rejectionReason || 'Justificatif non conforme'}. Déposez un nouveau justificatif PDF
-                dans l’onglet <strong>Ma structure & Documents</strong> pour resoumettre automatiquement votre dossier.
+                pour soumettre à nouveau votre dossier.
               </p>
             </div>
           </div>
@@ -282,48 +363,51 @@ export const BeneficiarySpacePage: React.FC = () => {
         </div>
       )}
 
-      {/* Personal Dashboard KPIs (CU-18) */}
+      {syncing && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+          <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+          Actualisation automatique de vos indicateurs de couverture…
+        </div>
+      )}
+
+      {/* Personal Dashboard KPIs */}
       <div className="grid grid-cols-3 gap-4">
         <div className="card">
-          <p className="text-xs text-slate-500">Demandes en cours</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{openCount}</p>
+          <p className="text-xs text-slate-500">Besoins publiés</p>
+          <p className="mt-1 text-2xl font-bold text-slate-900">{needsTotal}</p>
         </div>
         <div className="card">
-          <p className="text-xs text-slate-500">Demandes satisfaites</p>
+          <p className="text-xs text-slate-500">Demandes satisfaites (page)</p>
           <p className="mt-1 text-2xl font-bold text-emerald-700">{satisfiedCount}</p>
         </div>
         <div className="card">
-          <p className="text-xs text-slate-500">Livraisons reçues</p>
-          <p className="mt-1 text-2xl font-bold text-indigo-700">
-            {distributions.filter((d) => d.confirmed).length} / {distributions.length}
-          </p>
+          <p className="text-xs text-slate-500">Livraisons affectées</p>
+          <p className="mt-1 text-2xl font-bold text-indigo-700">{distTotal}</p>
         </div>
       </div>
-
-      {feedback && (
-        <div
-          className={`rounded-xl border p-4 text-sm ${
-            feedback.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
 
       {/* TAB 1 : MY NEEDS */}
       {tab === 'needs' && (
         <div className="card space-y-4">
-          <h2 className="text-base font-bold text-slate-900">Suivi de mes besoins publiés</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-slate-900">Suivi de mes besoins publiés</h2>
+            {isApproved && (
+              <button onClick={() => setTab('publish')} className="btn-primary !py-1.5 !text-xs">
+                <PlusCircle className="h-3.5 w-3.5" />
+                Nouveau besoin
+              </button>
+            )}
+          </div>
           {myNeeds.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucun besoin publié pour le moment.</p>
+            <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+              Aucun besoin publié pour le moment.
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
-                    <th className="py-2 pr-3">Titre</th>
+                    <th className="py-2 pr-3">Besoin</th>
                     <th className="py-2 pr-3">Catégorie</th>
                     <th className="py-2 pr-3">Couverture matérielle</th>
                     <th className="py-2 pr-3">Collecté PayPal</th>
@@ -337,7 +421,18 @@ export const BeneficiarySpacePage: React.FC = () => {
                       n.status === 'OPEN' && n.coveredQuantity === 0 && Number(n.collectedAmount) === 0;
                     return (
                       <tr key={n.id}>
-                        <td className="py-2.5 pr-3 font-semibold text-slate-800">{n.title}</td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2.5">
+                            {needImages[n.id] && (
+                              <img
+                                src={needImages[n.id]!}
+                                alt={n.title}
+                                className="h-10 w-12 shrink-0 rounded-lg border border-slate-200 object-cover"
+                              />
+                            )}
+                            <span className="font-semibold text-slate-800">{n.title}</span>
+                          </div>
+                        </td>
                         <td className="py-2.5 pr-3">{n.categoryName}</td>
                         <td className="py-2.5 pr-3">
                           {n.coveredQuantity} / {n.requiredQuantity} u.
@@ -351,7 +446,7 @@ export const BeneficiarySpacePage: React.FC = () => {
                         <td className="py-2.5 pr-3">
                           {canCancel ? (
                             <button
-                              onClick={() => handleCancelNeed(n.id)}
+                              onClick={() => handleCancelNeed(n)}
                               className="text-rose-600 hover:underline"
                             >
                               Annuler
@@ -367,13 +462,29 @@ export const BeneficiarySpacePage: React.FC = () => {
               </table>
             </div>
           )}
+          <PaginationBar
+            page={needsPage}
+            size={needsSize}
+            totalElements={needsTotal}
+            totalPages={needsTotalPages}
+            onPageChange={setNeedsPage}
+            onSizeChange={(next) => {
+              setNeedsSize(next);
+              setNeedsPage(0);
+            }}
+          />
         </div>
       )}
 
-      {/* TAB 2 : PUBLISH NEED */}
+      {/* TAB 2 : PUBLISH NEED (IMAGE EXEMPLE OBLIGATOIRE) */}
       {tab === 'publish' && (
         <form onSubmit={handlePublish} className="card max-w-2xl space-y-4">
-          <h2 className="text-base font-bold text-slate-900">Publier un nouveau besoin scolaire (RF-06)</h2>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Publier un nouveau besoin scolaire</h2>
+            <p className="text-xs text-slate-500">
+              Ajoutez une image d’exemple du matériel recherché pour aider les donateurs à visualiser votre demande.
+            </p>
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -482,8 +593,18 @@ export const BeneficiarySpacePage: React.FC = () => {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               className="input-field"
+              placeholder="Niveau scolaire concerné, spécifications du matériel souhaité..."
             />
           </div>
+
+          <ImagePickerField
+            label="Image d’exemple / illustration du besoin"
+            helperText="Photo d’illustration du matériel attendu (JPEG, PNG ou WebP — 5 Mo max)"
+            required
+            disabled={!isApproved || publishing}
+            file={needImage}
+            onChange={setNeedImage}
+          />
 
           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -514,20 +635,23 @@ export const BeneficiarySpacePage: React.FC = () => {
             )}
           </div>
 
-          <button type="submit" disabled={!isApproved || publishing} className="btn-primary">
-            {publishing ? 'Publication...' : 'Publier le besoin'}
+          <button type="submit" disabled={!isApproved || publishing || !needImage} className="btn-primary">
+            {publishing && <Loader2 className="h-4 w-4 animate-spin" />}
+            {publishing ? 'Publication en cours…' : 'Publier le besoin'}
           </button>
         </form>
       )}
 
-      {/* TAB 3 : DISTRIBUTIONS & RECEPTION CONFIRMATION (CU-16 / CU-17 / RG-08) */}
+      {/* TAB 3 : DISTRIBUTIONS & RECEPTION CONFIRMATION */}
       {tab === 'receptions' && (
         <div className="card space-y-4">
           <h2 className="text-base font-bold text-slate-900">
-            Dons affectés à votre structure & Confirmation de réception
+            Dons affectés à votre établissement & Confirmation de réception
           </h2>
           {distributions.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucune distribution affectée pour le moment.</p>
+            <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+              Aucune livraison n’est encore affectée à votre établissement.
+            </div>
           ) : (
             <div className="space-y-3">
               {distributions.map((d) => (
@@ -536,23 +660,20 @@ export const BeneficiarySpacePage: React.FC = () => {
                   className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center"
                 >
                   <div className="space-y-1 text-xs">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-slate-900">
-                        Lot #{d.id.slice(0, 8)} — {d.allocatedQuantity} unités allouées
+                        Lot de {d.allocatedQuantity} unité(s) allouées
                       </span>
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
-                        {d.sourceType}
-                      </span>
+                      <StatusBadge value={d.sourceType} />
                     </div>
                     <p className="text-slate-500">
-                      Don source : <code>{d.donationId.slice(0, 8)}...</code> • Affecté le{' '}
-                      {new Date(d.distributionDate).toLocaleDateString('fr-FR')}
+                      Affecté le {new Date(d.distributionDate).toLocaleDateString('fr-FR')}
                     </p>
                     {d.confirmed && d.confirmation && (
                       <p className="inline-flex items-center gap-1 font-medium text-emerald-700">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Réception confirmée ({d.confirmation.receivedQuantity} u.) —{' '}
-                        {d.confirmation.comment || 'RAS'}
+                        {d.confirmation.comment || 'Matériel conforme'}
                       </p>
                     )}
                   </div>
@@ -579,9 +700,11 @@ export const BeneficiarySpacePage: React.FC = () => {
                           className="input-field !w-40 !py-1 !text-xs"
                         />
                         <button
+                          disabled={confirmingBusy}
                           onClick={() => handleConfirmReception(d.id)}
                           className="btn-primary !px-3 !py-1 !text-xs"
                         >
+                          {confirmingBusy && <Loader2 className="h-3 w-3 animate-spin" />}
                           Valider
                         </button>
                         <button
@@ -607,10 +730,21 @@ export const BeneficiarySpacePage: React.FC = () => {
               ))}
             </div>
           )}
+          <PaginationBar
+            page={distPage}
+            size={distSize}
+            totalElements={distTotal}
+            totalPages={distTotalPages}
+            onPageChange={setDistPage}
+            onSizeChange={(next) => {
+              setDistSize(next);
+              setDistPage(0);
+            }}
+          />
         </div>
       )}
 
-      {/* TAB 4 : STRUCTURE PROFILE & GRIDFS MEDIA (IMAGES + PDF) */}
+      {/* TAB 4 : STRUCTURE PROFILE & GRIDFS MEDIA */}
       {tab === 'structure' && structure && (
         <div className="grid gap-6 lg:grid-cols-12">
           <form onSubmit={handleUpdateStructure} className="card space-y-4 lg:col-span-5">
@@ -620,9 +754,9 @@ export const BeneficiarySpacePage: React.FC = () => {
             </div>
 
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
-              Vous pouvez mettre à jour librement l’adresse, la ville, la région et la description. Si votre structure
-              est déjà validée (<code>APPROVED</code>), modifier son <strong>nom officiel</strong> ou son{' '}
-              <strong>type</strong> déclenchera une revalidation par l’administrateur.
+              Vous pouvez mettre à jour librement l’adresse, la ville, la région et la description. Modifier le{' '}
+              <strong>nom officiel</strong> ou le <strong>type</strong> d’une structure déjà validée déclenche une
+              revalidation par l’administrateur.
             </div>
 
             <div>
@@ -708,14 +842,13 @@ export const BeneficiarySpacePage: React.FC = () => {
             </div>
 
             <button type="submit" disabled={savingStructure} className="btn-primary w-full">
-              {savingStructure ? 'Enregistrement...' : 'Enregistrer les modifications'}
+              {savingStructure && <Loader2 className="h-4 w-4 animate-spin" />}
+              {savingStructure ? 'Enregistrement…' : 'Enregistrer les modifications'}
             </button>
           </form>
 
           <div className="card space-y-4 lg:col-span-7">
-            <h2 className="text-base font-bold text-slate-900">
-              Justificatifs PDF & Galerie photos (stockés sur MongoDB GridFS)
-            </h2>
+            <h2 className="text-base font-bold text-slate-900">Justificatifs PDF & Galerie photos</h2>
             <StructureMediaManager
               structureId={structure.id}
               editable

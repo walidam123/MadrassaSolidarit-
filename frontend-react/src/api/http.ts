@@ -3,7 +3,6 @@ import type { AuthResponse } from '../types';
 
 /**
  * Client HTTP unique connecte EXCLUSIVEMENT a api-gateway (port 8080).
- * Aucun appel direct aux ports 8081..8085 n'est effectue depuis le Front-End.
  */
 export const API_GATEWAY_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080';
 
@@ -30,13 +29,31 @@ export const tokenStorage = {
   },
 };
 
+// Suivi global des requetes en cours (barre de progression en haut d'ecran)
+let activeRequests = 0;
+const activityListeners = new Set<(count: number) => void>();
+
+function notifyActivity() {
+  activityListeners.forEach((cb) => cb(activeRequests));
+}
+
+export function subscribeHttpActivity(cb: (count: number) => void): () => void {
+  activityListeners.add(cb);
+  cb(activeRequests);
+  return () => {
+    activityListeners.delete(cb);
+  };
+}
+
 export const http = axios.create({
   baseURL: API_GATEWAY_URL,
   headers: { 'Content-Type': 'application/json' },
-  timeout: 15000,
+  timeout: 20000,
 });
 
 http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  activeRequests += 1;
+  notifyActivity();
   const token = tokenStorage.getAccessToken();
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -47,8 +64,15 @@ http.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 let refreshPromise: Promise<string | null> | null = null;
 
 http.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    activeRequests = Math.max(0, activeRequests - 1);
+    notifyActivity();
+    return res;
+  },
   async (error: AxiosError) => {
+    activeRequests = Math.max(0, activeRequests - 1);
+    notifyActivity();
+
     const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
     const isAuthRoute = original?.url?.startsWith('/api/auth/');
 
@@ -83,25 +107,57 @@ http.interceptors.response.use(
   }
 );
 
-/** Extrait un message lisible depuis un ProblemDetail RFC 7807 Spring Boot 3. */
+const TECHNICAL_PATTERNS =
+  /(exception|stack|sql|jdbc|feign|loadbalancer|eureka|kafka|circuit|gateway|connection refused|econnrefused|timeout of|status code \d+|internal server error|bad gateway|service unavailable|localhost:\d+)/i;
+
+/** Retourne toujours un message clair et comprhensible pour l'utilisateur, sans jargon technique. */
 export function extractErrorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
-    const data = err.response?.data as
+    if (!err.response) {
+      return 'Connexion momentanément impossible. Vérifiez votre accès réseau puis réessayez.';
+    }
+    const status = err.response.status;
+    if (status === 401) {
+      return 'Votre session a expiré ou vos identifiants sont incorrects.';
+    }
+    if (status === 403) {
+      const data = err.response.data as { detail?: string } | undefined;
+      if (data?.detail && !TECHNICAL_PATTERNS.test(data.detail)) {
+        return data.detail;
+      }
+      return 'Vous n’avez pas les droits nécessaires pour effectuer cette action.';
+    }
+    if (status === 413) {
+      return 'Le fichier sélectionné est trop volumineux (max 5 Mo par image, 10 Mo par PDF).';
+    }
+    if (status === 502 || status === 503 || status === 504) {
+      return 'Le service est momentanément indisponible. Veuillez réessayer dans quelques instants.';
+    }
+    if (status >= 500) {
+      return 'Une erreur inattendue est survenue. Veuillez réessayer dans quelques instants.';
+    }
+
+    const data = err.response.data as
       | { detail?: string; message?: string; errors?: Record<string, string> }
       | undefined;
-    if (data?.errors) {
+    if (data?.errors && Object.keys(data.errors).length > 0) {
       const details = Object.entries(data.errors)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(', ');
-      return `${data.detail || 'Données invalides'} (${details})`;
+        .map(([k, v]) => `${k} : ${v}`)
+        .join(' • ');
+      return `${data.detail || 'Veuillez vérifier les informations saisies.'} (${details})`;
     }
-    if (data?.detail) return data.detail;
-    if (data?.message) return data.message;
-    if (!err.response) {
-      return `Impossible de joindre l'API Gateway (${API_GATEWAY_URL}). Vérifiez que le backend est démarré.`;
+    if (data?.detail && !TECHNICAL_PATTERNS.test(data.detail)) {
+      return data.detail;
     }
+    if (data?.message && !TECHNICAL_PATTERNS.test(data.message)) {
+      return data.message;
+    }
+    return 'Impossible de traiter votre demande. Veuillez vérifier les informations saisies.';
   }
-  return err instanceof Error ? err.message : 'Une erreur inattendue est survenue';
+  if (err instanceof Error && err.message && !TECHNICAL_PATTERNS.test(err.message)) {
+    return err.message;
+  }
+  return 'Une erreur inattendue est survenue. Veuillez réessayer.';
 }
 
 /** Telecharge un fichier binaire (PDF / CSV) via l'API Gateway en conservant le JWT. */

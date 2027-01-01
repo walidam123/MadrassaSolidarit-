@@ -4,8 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.madrassa.common.enums.PayPalDonationStatus;
+import com.madrassa.donation.client.AuthUserClient;
 import com.madrassa.donation.client.NeedInfo;
 import com.madrassa.donation.client.NeedVerificationService;
+import com.madrassa.donation.client.UserSummary;
 import com.madrassa.donation.config.DonationProperties;
 import com.madrassa.donation.dto.CreateOrderRequest;
 import com.madrassa.donation.dto.PayPalDonationResponse;
@@ -19,12 +21,21 @@ import com.madrassa.donation.paypal.PayPalOrder;
 import com.madrassa.donation.repository.PayPalDonationRepository;
 import com.madrassa.donation.repository.ReceiptRepository;
 import com.madrassa.donation.security.AuthenticatedUser;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,11 +57,21 @@ public class PayPalDonationService {
     private final PaymentCompletionService completionService;
     private final DonationProperties properties;
     private final ObjectMapper objectMapper;
+    private final AuthUserClient authUserClient;
 
     public PayPalDonationService(PayPalDonationRepository donationRepository, ReceiptRepository receiptRepository,
                                  PayPalClient payPalClient, NeedVerificationService needVerification,
                                  PaymentCompletionService completionService, DonationProperties properties,
                                  ObjectMapper objectMapper) {
+        this(donationRepository, receiptRepository, payPalClient, needVerification, completionService,
+                properties, objectMapper, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PayPalDonationService(PayPalDonationRepository donationRepository, ReceiptRepository receiptRepository,
+                                 PayPalClient payPalClient, NeedVerificationService needVerification,
+                                 PaymentCompletionService completionService, DonationProperties properties,
+                                 ObjectMapper objectMapper, AuthUserClient authUserClient) {
         this.donationRepository = donationRepository;
         this.receiptRepository = receiptRepository;
         this.payPalClient = payPalClient;
@@ -58,6 +79,7 @@ public class PayPalDonationService {
         this.completionService = completionService;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.authUserClient = authUserClient;
     }
 
     /** RF-16/17/18 : valide cote serveur (montant, devise, besoin) puis cree la commande PayPal. */
@@ -90,8 +112,19 @@ public class PayPalDonationService {
 
         PayPalDonation donation = new PayPalDonation();
         donation.setDonorId(donor.userId());
-        donation.setDonorName(donor.name());
-        donation.setDonorEmail(donor.email());
+        String resolvedName = donor.name();
+        String resolvedEmail = donor.email();
+        if ((resolvedName == null || resolvedName.isBlank()) && authUserClient != null) {
+            UserSummary summary = authUserClient.getSummary(donor.userId());
+            if (summary != null) {
+                resolvedName = summary.fullName();
+                if (resolvedEmail == null || resolvedEmail.isBlank()) {
+                    resolvedEmail = summary.email();
+                }
+            }
+        }
+        donation.setDonorName(resolvedName);
+        donation.setDonorEmail(resolvedEmail);
         donation.setNeedId(req.needId());
         if (need != null) {
             donation.setNeedTitle(need.title());
@@ -198,22 +231,57 @@ public class PayPalDonationService {
                 && donation.getCurrency().equals(capture.currency());
     }
 
-    @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public java.util.List<PayPalDonationResponse> listMine(UUID donorId) {
-        return donationRepository.findByDonorIdOrderByCreatedAtDesc(donorId)
-                .stream().map(this::toResponse).toList();
+    @Transactional(readOnly = true)
+    public Page<PayPalDonationResponse> listMine(UUID donorId, Pageable pageable) {
+        return donationRepository.findByDonorId(donorId, pageable).map(this::toResponse);
     }
 
-    @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    public org.springframework.data.domain.Page<PayPalDonationResponse> listAll(
-            org.springframework.data.domain.Pageable pageable) {
-        return donationRepository.findAll(pageable).map(this::toResponse);
+    @Transactional(readOnly = true)
+    public Page<PayPalDonationResponse> listAll(String q, PayPalDonationStatus status, Pageable pageable) {
+        Specification<PayPalDonation> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (q != null && !q.isBlank()) {
+                String pattern = "%" + q.trim().toLowerCase() + "%";
+                Subquery<UUID> receiptSub = query.subquery(UUID.class);
+                Root<Receipt> receiptRoot = receiptSub.from(Receipt.class);
+                receiptSub.select(receiptRoot.get("donation").get("id"))
+                        .where(cb.like(cb.lower(receiptRoot.get("receiptNumber")), pattern));
+
+                predicates.add(cb.or(
+                        cb.like(cb.lower(cb.coalesce(root.get("donorName"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("donorEmail"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("needTitle"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("beneficiaryName"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("paypalOrderId"), "")), pattern),
+                        root.get("id").in(receiptSub)
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return donationRepository.findAll(spec, pageable).map(this::toResponse);
     }
 
     private PayPalDonationResponse toResponse(PayPalDonation d) {
         Optional<Receipt> receipt = receiptRepository.findByDonationId(d.getId());
-        return new PayPalDonationResponse(d.getId(), d.getPaypalOrderId(), d.getPaypalCaptureId(), d.getStatus(),
-                d.getAmount(), d.getCurrency(), d.getEquivalentMad(), d.getPaidAt(),
+        String donorName = d.getDonorName();
+        String donorEmail = d.getDonorEmail();
+        if ((donorName == null || donorName.isBlank()) && authUserClient != null && d.getDonorId() != null) {
+            UserSummary summary = authUserClient.getSummary(d.getDonorId());
+            if (summary != null) {
+                donorName = summary.fullName();
+                if (donorEmail == null || donorEmail.isBlank()) {
+                    donorEmail = summary.email();
+                }
+            }
+        }
+        return new PayPalDonationResponse(
+                d.getId(), d.getPaypalOrderId(), d.getPaypalCaptureId(), d.getStatus(),
+                d.getAmount(), d.getCurrency(), d.getEquivalentMad(), d.getPaidAt(), d.getCreatedAt(),
+                d.getDonorId(), donorName, donorEmail,
+                d.getNeedId(), d.getNeedTitle(), d.getBeneficiaryName(), d.getNotes(),
                 receipt.map(Receipt::getId).orElse(null),
                 receipt.map(Receipt::getReceiptNumber).orElse(null),
                 receipt.map(Receipt::getPdfUrl).orElse(null));

@@ -51,11 +51,11 @@ public class NeedCoverageService {
         markProcessed(event.eventId());
     }
 
-    /** donation.material.updated : a l'acceptation (ACCEPTED), ajoute acceptedQuantity a coveredQuantity. */
+    /** donation.material.updated : a l'acceptation initiale (PROPOSED -> ACCEPTED), ajoute acceptedQuantity a coveredQuantity. */
     @Transactional
     public void onMaterialDonationUpdated(MaterialDonationUpdatedEvent event) {
         if (event.needId() == null || event.newStatus() != MaterialDonationStatus.ACCEPTED
-                || event.oldStatus() == MaterialDonationStatus.ACCEPTED
+                || (event.oldStatus() != null && event.oldStatus() != MaterialDonationStatus.PROPOSED)
                 || event.acceptedQuantity() == null || event.acceptedQuantity() <= 0
                 || alreadyProcessed(event.eventId())) {
             return;

@@ -17,4 +17,6 @@ public interface NeedRepository extends JpaRepository<Need, UUID>, JpaSpecificat
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select n from Need n where n.id = :id")
     Optional<Need> findByIdForUpdate(@Param("id") UUID id);
+
+    long countByCategoryId(UUID categoryId);
 }

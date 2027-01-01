@@ -5,6 +5,7 @@ import { analyticsApi, mediaApi, needsApi } from '../api/services';
 import { extractErrorMessage } from '../api/http';
 import { useAuth } from '../context/AuthContext';
 import { StatusBadge } from '../components/StatusBadge';
+import { PaginationBar } from '../components/PaginationBar';
 import {
   MOROCCAN_REGIONS,
   type CategoryResponse,
@@ -21,8 +22,9 @@ export const VisitorCatalogPage: React.FC = () => {
   const [impact, setImpact] = useState<PublicImpactSummary | null>(null);
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [needs, setNeeds] = useState<NeedResponse[]>([]);
-  const [coverImages, setCoverImages] = useState<Record<string, string | null>>({});
+  const [needCoverImages, setNeedCoverImages] = useState<Record<string, string | null>>({});
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
   const [totalPages, setTotalPages] = useState(0);
   const [totalElements, setTotalElements] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -53,7 +55,7 @@ export const VisitorCatalogPage: React.FC = () => {
         status,
         acceptsFinancial: financialOnly ? true : undefined,
         page,
-        size: 9,
+        size: pageSize,
       });
       setNeeds(res.content);
       setTotalPages(res.totalPages);
@@ -63,37 +65,44 @@ export const VisitorCatalogPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [q, categoryId, region, priority, status, financialOnly, page]);
+  }, [q, categoryId, region, priority, status, financialOnly, page, pageSize]);
 
   useEffect(() => {
     fetchNeeds();
   }, [fetchNeeds]);
 
   useEffect(() => {
-    const missingIds = Array.from(new Set(needs.map((n) => n.beneficiaryStructureId))).filter(
-      (id) => !(id in coverImages)
-    );
-    if (missingIds.length === 0) return;
+    const missingNeeds = needs.filter((n) => !(n.id in needCoverImages));
+    if (missingNeeds.length === 0) return;
     let active = true;
     Promise.all(
-      missingIds.map(async (id) => {
+      missingNeeds.map(async (need) => {
         try {
-          const files = await mediaApi.listForStructure(id);
-          const primary = files.find((f) => f.type === 'IMAGE' && f.primaryImage) || files.find((f) => f.type === 'IMAGE');
-          return [id, primary ? mediaApi.publicFileUrl(primary.id) : null] as const;
+          // 1. Priorite a l'image d'exemple specifique au besoin
+          const needFiles = await mediaApi.listForNeed(need.id);
+          const needImg = needFiles.find((f) => f.type === 'IMAGE');
+          if (needImg) {
+            return [need.id, mediaApi.publicFileUrl(needImg.id)] as const;
+          }
+          // 2. Sinon photo principale de l'ecole / association
+          const structFiles = await mediaApi.listForStructure(need.beneficiaryStructureId);
+          const primary =
+            structFiles.find((f) => f.type === 'IMAGE' && f.primaryImage) ||
+            structFiles.find((f) => f.type === 'IMAGE');
+          return [need.id, primary ? mediaApi.publicFileUrl(primary.id) : null] as const;
         } catch {
-          return [id, null] as const;
+          return [need.id, null] as const;
         }
       })
     ).then((entries) => {
       if (active) {
-        setCoverImages((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+        setNeedCoverImages((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
       }
     });
     return () => {
       active = false;
     };
-  }, [needs, coverImages]);
+  }, [needs, needCoverImages]);
 
   const handleContribute = (need: NeedResponse, mode: 'paypal' | 'material') => {
     if (!user) {
@@ -284,7 +293,16 @@ export const VisitorCatalogPage: React.FC = () => {
 
       {/* Needs Cards */}
       {loading ? (
-        <div className="py-12 text-center text-sm text-slate-500">Chargement des besoins scolaires...</div>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((k) => (
+            <div key={k} className="card animate-pulse space-y-3">
+              <div className="h-32 rounded-lg bg-slate-200" />
+              <div className="h-4 w-2/3 rounded bg-slate-200" />
+              <div className="h-3 w-full rounded bg-slate-100" />
+              <div className="h-2 w-full rounded bg-slate-100" />
+            </div>
+          ))}
+        </div>
       ) : needs.length === 0 ? (
         <div className="card py-12 text-center text-sm text-slate-500">
           Aucun besoin scolaire ne correspond aux critères sélectionnés.
@@ -299,7 +317,7 @@ export const VisitorCatalogPage: React.FC = () => {
                 : null;
             const canDonate = need.status === 'OPEN' || need.status === 'PARTIALLY_COVERED';
 
-            const coverUrl = coverImages[need.beneficiaryStructureId];
+            const coverUrl = needCoverImages[need.id];
 
             return (
               <article key={need.id} className="card flex flex-col justify-between space-y-4 overflow-hidden">
@@ -399,28 +417,19 @@ export const VisitorCatalogPage: React.FC = () => {
         </div>
       )}
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-3 pt-2">
-          <button
-            disabled={page === 0}
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-            className="btn-secondary !py-1.5 !text-xs"
-          >
-            Précédent
-          </button>
-          <span className="text-xs text-slate-600">
-            Page {page + 1} sur {totalPages}
-          </span>
-          <button
-            disabled={page + 1 >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-            className="btn-secondary !py-1.5 !text-xs"
-          >
-            Suivant
-          </button>
-        </div>
-      )}
+      {/* Pagination serveur (5 ou 10 besoins par page) */}
+      <PaginationBar
+        page={page}
+        size={pageSize}
+        totalElements={totalElements}
+        totalPages={totalPages}
+        loading={loading}
+        onPageChange={setPage}
+        onSizeChange={(next) => {
+          setPageSize(next);
+          setPage(0);
+        }}
+      />
     </div>
   );
 };

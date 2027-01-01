@@ -33,7 +33,7 @@ public class AuditController {
     public Page<AuditLogResponse> list(
             @RequestParam(required = false) String entityType,
             @RequestParam(required = false) UUID entityId,
-            @PageableDefault(size = 25, sort = "changedAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 10, sort = "changedAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return queryService.listAuditLogs(entityType, entityId, pageable);
     }
 }

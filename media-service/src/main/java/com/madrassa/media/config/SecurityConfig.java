@@ -26,7 +26,11 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/api/media/structures/**", "/api/media/files/**").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/media/structures/**",
+                                "/api/media/needs/**",
+                                "/api/media/donations/**",
+                                "/api/media/files/**").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .anyRequest().authenticated())

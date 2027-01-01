@@ -14,10 +14,18 @@ public record NeedInfo(
         BigDecimal remainingAmount,
         Integer remainingQuantity,
         String title,
-        String beneficiaryStructureName) {
+        String beneficiaryStructureName,
+        UUID categoryId) {
 
     public NeedInfo(UUID id, NeedStatus status, boolean acceptsFinancial,
                     BigDecimal targetAmount, BigDecimal remainingAmount, Integer remainingQuantity) {
-        this(id, status, acceptsFinancial, targetAmount, remainingAmount, remainingQuantity, null, null);
+        this(id, status, acceptsFinancial, targetAmount, remainingAmount, remainingQuantity, null, null, null);
+    }
+
+    public NeedInfo(UUID id, NeedStatus status, boolean acceptsFinancial,
+                    BigDecimal targetAmount, BigDecimal remainingAmount, Integer remainingQuantity,
+                    String title, String beneficiaryStructureName) {
+        this(id, status, acceptsFinancial, targetAmount, remainingAmount, remainingQuantity,
+                title, beneficiaryStructureName, null);
     }
 }

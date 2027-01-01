@@ -7,6 +7,7 @@ import com.madrassa.auth.dto.StructureResponse;
 import com.madrassa.auth.dto.UpdateProfileRequest;
 import com.madrassa.auth.dto.UpdateStructureRequest;
 import com.madrassa.auth.dto.UserResponse;
+import com.madrassa.auth.dto.UserSummaryResponse;
 import com.madrassa.auth.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -14,6 +15,7 @@ import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -37,6 +39,14 @@ public class UserController {
     @Operation(summary = "Profil de l'utilisateur connecte")
     public UserResponse me(Authentication authentication) {
         return userService.getProfile(userId(authentication));
+    }
+
+    @GetMapping("/{id}/summary")
+    @Operation(summary = "Resume identite (proprietaire, LOGISTICS ou ADMIN)")
+    public UserSummaryResponse summary(@PathVariable UUID id, Authentication authentication) {
+        boolean privileged = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_LOGISTICS".equals(a.getAuthority()));
+        return userService.getSummary(id, userId(authentication), privileged);
     }
 
     @PutMapping("/me")

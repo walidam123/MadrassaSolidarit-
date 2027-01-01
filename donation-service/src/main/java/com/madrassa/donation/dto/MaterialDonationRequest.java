@@ -10,7 +10,8 @@ import java.util.UUID;
 public record MaterialDonationRequest(
         /** Besoin cible ; null = don libre. */
         UUID needId,
-        @NotNull UUID categoryId,
+        /** Obligatoire uniquement pour un don libre ; automatiquement resolu depuis le besoin si needId est fourni. */
+        UUID categoryId,
         @NotBlank String description,
         @NotNull ItemCondition condition,
         @NotNull @Min(1) Integer proposedQuantity,

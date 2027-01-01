@@ -17,23 +17,28 @@ const LABELS: Record<string, { label: string; cls: string }> = {
   // Validation structure
   PENDING: { label: 'En attente', cls: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
   APPROVED: { label: 'Validée', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
-  REJECTED: { label: 'Rejetée', cls: 'bg-rose-50 text-rose-700 ring-rose-600/20' },
+  REJECTED: { label: 'Refusée', cls: 'bg-rose-50 text-rose-700 ring-rose-600/20' },
 
   // Dons materiels
   PROPOSED: { label: 'Proposé', cls: 'bg-indigo-50 text-indigo-700 ring-indigo-600/20' },
   ACCEPTED: { label: 'Accepté', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
   IN_COLLECTION: { label: 'En collecte', cls: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
+  COLLECTED: { label: 'Collecté', cls: 'bg-cyan-50 text-cyan-700 ring-cyan-600/20' },
   DISTRIBUTED: { label: 'Distribué', cls: 'bg-teal-50 text-teal-700 ring-teal-600/20' },
+  IN_DELIVERY: { label: 'En livraison', cls: 'bg-sky-50 text-sky-700 ring-sky-600/20' },
 
   // Dons PayPal
   INITIATED: { label: 'Initié', cls: 'bg-slate-100 text-slate-700 ring-slate-500/20' },
-  COMPLETED: { label: 'Complété', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
+  COMPLETED: { label: 'Confirmé', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
   FAILED: { label: 'Échoué', cls: 'bg-rose-50 text-rose-700 ring-rose-600/20' },
   REFUNDED: { label: 'Remboursé', cls: 'bg-purple-50 text-purple-700 ring-purple-600/20' },
 
   // Collectes
   PLANNED: { label: 'Planifiée', cls: 'bg-blue-50 text-blue-700 ring-blue-600/20' },
   IN_PROGRESS: { label: 'En cours', cls: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
+
+  // Sources
+  MATERIAL_DONATION: { label: 'Don matériel', cls: 'bg-indigo-50 text-indigo-700 ring-indigo-600/20' },
 };
 
 export const StatusBadge: React.FC<{ value: string }> = ({ value }) => {

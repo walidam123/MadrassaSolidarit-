@@ -8,6 +8,7 @@ import com.madrassa.auth.dto.UpdateProfileRequest;
 import com.madrassa.auth.dto.UpdateStructureRequest;
 import com.madrassa.auth.dto.UserMapper;
 import com.madrassa.auth.dto.UserResponse;
+import com.madrassa.auth.dto.UserSummaryResponse;
 import com.madrassa.auth.entity.User;
 import com.madrassa.auth.exception.BadRequestException;
 import com.madrassa.auth.exception.ConflictException;
@@ -44,6 +45,17 @@ public class UserService {
     @Transactional(readOnly = true)
     public UserResponse getProfile(UUID userId) {
         return UserMapper.toResponse(find(userId));
+    }
+
+    /** Resume (nom complet + email) accessible a l'utilisateur lui-meme, LOGISTICS ou ADMIN. */
+    @Transactional(readOnly = true)
+    public UserSummaryResponse getSummary(UUID targetUserId, UUID callerId, boolean isPrivileged) {
+        if (!isPrivileged && !targetUserId.equals(callerId)) {
+            throw new ForbiddenException("Vous n'avez pas accès aux informations de cet utilisateur.");
+        }
+        User user = find(targetUserId);
+        String fullName = (user.getFirstName() + " " + user.getLastName()).trim();
+        return new UserSummaryResponse(user.getId(), fullName, user.getEmail());
     }
 
     @Transactional

@@ -23,7 +23,9 @@ import java.util.UUID;
 @Service
 public class AnalyticsQueryService {
 
-    private static final DateTimeFormatter ISO_DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter EXCEL_DT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static final DateTimeFormatter EXCEL_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final char CSV_SEP = ';';
 
     private final StatusAuditLogRepository auditRepository;
     private final DailyMetricSnapshotRepository snapshotRepository;
@@ -104,44 +106,46 @@ public class AnalyticsQueryService {
         return page.map(AuditLogResponse::from);
     }
 
-    /** Export CSV UTF-8 (avec BOM pour ouverture directe dans Excel) du journal d'audit (RF-30 / CU-31). */
+    /** Export CSV UTF-8 (BOM + sep=; pour ouverture en colonnes dans Excel) du journal d'audit (RF-30 / CU-31). */
     @Transactional(readOnly = true)
     public byte[] exportAuditCsv() {
         StringBuilder sb = new StringBuilder("\uFEFF");
-        sb.append("id,changedAt,entityType,entityId,oldStatus,newStatus,actorId,comment\n");
+        sb.append("sep=;\r\n");
+        sb.append("Identifiant;Date et heure;Type d'entité;Référence entité;Ancien statut;Nouveau statut;Acteur;Commentaire\r\n");
         for (StatusAuditLog l : auditRepository.findAllByOrderByChangedAtDesc()) {
             sb.append(csv(l.getId()))
-                    .append(',').append(csv(l.getChangedAt() != null ? l.getChangedAt().format(ISO_DT) : ""))
-                    .append(',').append(csv(l.getEntityType()))
-                    .append(',').append(csv(l.getEntityId()))
-                    .append(',').append(csv(l.getOldStatus()))
-                    .append(',').append(csv(l.getNewStatus()))
-                    .append(',').append(csv(l.getActorId()))
-                    .append(',').append(csv(l.getComment()))
-                    .append('\n');
+                    .append(CSV_SEP).append(csv(l.getChangedAt() != null ? l.getChangedAt().format(EXCEL_DT) : ""))
+                    .append(CSV_SEP).append(csv(l.getEntityType()))
+                    .append(CSV_SEP).append(csv(l.getEntityId()))
+                    .append(CSV_SEP).append(csv(l.getOldStatus()))
+                    .append(CSV_SEP).append(csv(l.getNewStatus()))
+                    .append(CSV_SEP).append(csv(l.getActorId()))
+                    .append(CSV_SEP).append(csv(l.getComment()))
+                    .append("\r\n");
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    /** Export CSV des snapshots quotidiens de metriques (RF-30 / CU-31). */
+    /** Export CSV (BOM + sep=; pour ouverture en colonnes dans Excel) des snapshots quotidiens de metriques. */
     @Transactional(readOnly = true)
     public byte[] exportMetricsCsv() {
         StringBuilder sb = new StringBuilder("\uFEFF");
-        sb.append("snapshotDate,region,categoryName,satisfiedNeedsCount,pendingNeedsCount,totalMaterialUnits,totalPaypalAmountMad\n");
+        sb.append("sep=;\r\n");
+        sb.append("Date;Région;Catégorie;Besoins satisfaits;Besoins en attente;Unités matérielles;Montant PayPal (MAD)\r\n");
         for (DailyMetricSnapshot s : snapshotRepository.findAllByOrderBySnapshotDateDesc()) {
-            sb.append(csv(s.getSnapshotDate()))
-                    .append(',').append(csv(s.getRegion()))
-                    .append(',').append(csv(s.getCategoryName()))
-                    .append(',').append(s.getSatisfiedNeedsCount())
-                    .append(',').append(s.getPendingNeedsCount())
-                    .append(',').append(s.getTotalMaterialUnits())
-                    .append(',').append(s.getTotalPaypalAmount().toPlainString())
-                    .append('\n');
+            sb.append(csv(s.getSnapshotDate() != null ? s.getSnapshotDate().format(EXCEL_DATE) : ""))
+                    .append(CSV_SEP).append(csv(s.getRegion()))
+                    .append(CSV_SEP).append(csv(s.getCategoryName()))
+                    .append(CSV_SEP).append(s.getSatisfiedNeedsCount())
+                    .append(CSV_SEP).append(s.getPendingNeedsCount())
+                    .append(CSV_SEP).append(s.getTotalMaterialUnits())
+                    .append(CSV_SEP).append(s.getTotalPaypalAmount().toPlainString())
+                    .append("\r\n");
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    /** Echappement RFC 4180 + neutralisation d'injection de formules CSV (OWASP). */
+    /** Echappement RFC 4180 (separateur ;) + neutralisation d'injection de formules CSV (OWASP). */
     static String csv(Object value) {
         if (value == null) {
             return "";
@@ -150,7 +154,7 @@ public class AnalyticsQueryService {
         if (!str.isEmpty() && "=+-@".indexOf(str.charAt(0)) >= 0) {
             str = "'" + str;
         }
-        if (str.contains(",") || str.contains("\"") || str.contains("\n") || str.contains("\r")) {
+        if (str.indexOf(CSV_SEP) >= 0 || str.contains("\"") || str.contains("\n") || str.contains("\r")) {
             return "\"" + str.replace("\"", "\"\"") + "\"";
         }
         return str;

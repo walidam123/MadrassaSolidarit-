@@ -3,6 +3,7 @@ package com.madrassa.media.service;
 import com.madrassa.media.client.AuthStructureClient;
 import com.madrassa.media.exception.ApiException;
 import com.madrassa.media.model.MediaFile;
+import com.madrassa.media.model.MediaOwnerType;
 import com.madrassa.media.model.MediaType;
 import com.madrassa.media.repository.MediaFileRepository;
 import com.madrassa.media.security.AuthenticatedUser;
@@ -111,5 +112,35 @@ class MediaServiceTest {
 
         AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), "ADMIN", null, null);
         assertThat(mediaService.listForStructure(structureId, admin)).hasSize(2);
+    }
+
+    @Test
+    void uploadNeedAndDonationImages_enforcesRolesAndStoresInGridFs() {
+        byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3};
+        MockMultipartFile img = new MockMultipartFile("file", "exemple.png", "image/png", png);
+        UUID needId = UUID.randomUUID();
+        UUID donationId = UUID.randomUUID();
+
+        AuthenticatedUser donor = new AuthenticatedUser(UUID.randomUUID(), "DONOR", null, null);
+        AuthenticatedUser beneficiary = new AuthenticatedUser(ownerId, "BENEFICIARY", structureId, "APPROVED");
+
+        assertThatThrownBy(() -> mediaService.uploadNeedImage(needId, img, donor))
+                .isInstanceOf(ApiException.class)
+                .extracting(e -> ((ApiException) e).getStatus())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+
+        when(repository.countByOwnerTypeAndTargetId(MediaOwnerType.NEED, needId)).thenReturn(0L);
+        when(repository.countByOwnerTypeAndTargetId(MediaOwnerType.MATERIAL_DONATION, donationId)).thenReturn(0L);
+        when(gridFsTemplate.store(any(InputStream.class), anyString(), anyString(), any(DBObject.class)))
+                .thenReturn(new ObjectId());
+        when(repository.save(any(MediaFile.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var needImg = mediaService.uploadNeedImage(needId, img, beneficiary);
+        assertThat(needImg.primaryImage()).isTrue();
+        assertThat(needImg.type()).isEqualTo(MediaType.IMAGE);
+
+        var donImg = mediaService.uploadDonationImage(donationId, img, donor);
+        assertThat(donImg.primaryImage()).isTrue();
+        assertThat(donImg.type()).isEqualTo(MediaType.IMAGE);
     }
 }

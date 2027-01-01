@@ -20,10 +20,11 @@ public class NeedClientFallbackFactory implements FallbackFactory<NeedClient> {
     public NeedClient create(Throwable cause) {
         return id -> {
             if (cause instanceof FeignException.NotFound) {
-                throw ApiException.notFound("Besoin introuvable");
+                throw ApiException.notFound("Ce besoin scolaire est introuvable.");
             }
             log.warn("need-service indisponible pour le besoin {} : {}", id, cause.toString());
-            throw ApiException.unavailable("need-service indisponible, veuillez reessayer plus tard");
+            throw ApiException.unavailable(
+                    "Vérification momentanément indisponible. Veuillez réessayer dans quelques instants.");
         };
     }
 }

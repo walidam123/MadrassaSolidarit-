@@ -53,7 +53,7 @@ public class NeedController {
             @RequestParam(required = false) PriorityLevel priority,
             @RequestParam(required = false) Boolean acceptsFinancial,
             @RequestParam(required = false, name = "q") String keyword,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return needService.search(structureId, categoryId, region, province, status, priority, acceptsFinancial,
                 keyword, pageable);
     }

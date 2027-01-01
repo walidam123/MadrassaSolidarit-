@@ -16,7 +16,7 @@ public class MediaClientFallbackFactory implements FallbackFactory<MediaClient> 
         return structureId -> {
             log.warn("media-service indisponible (structure {}) : {}", structureId, cause.toString());
             throw new ServiceUnavailableException(
-                    "Impossible de verifier les justificatifs (media-service indisponible), reessayez plus tard");
+                    "Impossible de vérifier les justificatifs pour le moment. Veuillez réessayer dans quelques instants.");
         };
     }
 }

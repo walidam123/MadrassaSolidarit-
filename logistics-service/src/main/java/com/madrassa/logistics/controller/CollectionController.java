@@ -51,7 +51,7 @@ public class CollectionController {
     @Operation(summary = "Liste paginee des operations de collecte")
     public Page<CollectionResponse> list(
             @RequestParam(required = false) CollectionStatus status,
-            @PageableDefault(size = 20, sort = "scheduledDate", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 5, sort = "scheduledDate", direction = Sort.Direction.DESC) Pageable pageable) {
         return logisticsService.listCollections(status, pageable);
     }
 

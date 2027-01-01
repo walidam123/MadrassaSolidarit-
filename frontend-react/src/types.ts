@@ -4,7 +4,13 @@ export type ValidationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type PriorityLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 export type NeedStatus = 'OPEN' | 'PARTIALLY_COVERED' | 'SATISFIED' | 'CLOSED' | 'CANCELLED';
 export type ItemCondition = 'NEW' | 'GOOD_CONDITION';
-export type MaterialDonationStatus = 'PROPOSED' | 'ACCEPTED' | 'REJECTED' | 'IN_COLLECTION' | 'DISTRIBUTED';
+export type MaterialDonationStatus =
+  | 'PROPOSED'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'IN_COLLECTION'
+  | 'COLLECTED'
+  | 'DISTRIBUTED';
 export type PayPalDonationStatus = 'INITIATED' | 'PENDING' | 'COMPLETED' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
 export type CollectionStatus = 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 
@@ -103,6 +109,9 @@ export interface MaterialDonationResponse {
   condition: ItemCondition;
   proposedQuantity: number;
   acceptedQuantity?: number | null;
+  allocatedQuantity: number;
+  remainingQuantity: number;
+  deliveredQuantity: number;
   pickupCity: string;
   status: MaterialDonationStatus;
   createdAt?: string;
@@ -126,6 +135,14 @@ export interface PayPalDonationResponse {
   currency: string;
   equivalentMad?: number | null;
   paidAt?: string | null;
+  createdAt?: string | null;
+  donorId?: string | null;
+  donorName?: string | null;
+  donorEmail?: string | null;
+  needId?: string | null;
+  needTitle?: string | null;
+  beneficiaryName?: string | null;
+  notes?: string | null;
   receiptId?: string | null;
   receiptNumber?: string | null;
   receiptUrl?: string | null;

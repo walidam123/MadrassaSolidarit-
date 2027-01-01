@@ -5,5 +5,6 @@ public enum MaterialDonationStatus {
     ACCEPTED,
     REJECTED,
     IN_COLLECTION,
+    COLLECTED,
     DISTRIBUTED
 }

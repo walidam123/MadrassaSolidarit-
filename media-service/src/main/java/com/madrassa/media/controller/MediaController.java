@@ -60,6 +60,36 @@ public class MediaController {
         return mediaService.uploadDocument(structureId, file, user);
     }
 
+    @PostMapping(value = "/needs/{needId}/images", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Depose une image d'illustration pour un besoin scolaire (JPEG/PNG/WebP, max 5 Mo, max 3 images)")
+    public MediaFileResponse uploadNeedImage(@PathVariable UUID needId,
+                                             @RequestPart("file") MultipartFile file,
+                                             @AuthenticationPrincipal AuthenticatedUser user) {
+        return mediaService.uploadNeedImage(needId, file, user);
+    }
+
+    @GetMapping("/needs/{needId}")
+    @Operation(summary = "Liste les images d'illustration d'un besoin scolaire (public)")
+    public List<MediaFileResponse> listForNeed(@PathVariable UUID needId) {
+        return mediaService.listForNeed(needId);
+    }
+
+    @PostMapping(value = "/donations/{donationId}/images", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Depose une photo pour un don materiel (JPEG/PNG/WebP, max 5 Mo, max 3 images)")
+    public MediaFileResponse uploadDonationImage(@PathVariable UUID donationId,
+                                                 @RequestPart("file") MultipartFile file,
+                                                 @AuthenticationPrincipal AuthenticatedUser user) {
+        return mediaService.uploadDonationImage(donationId, file, user);
+    }
+
+    @GetMapping("/donations/{donationId}")
+    @Operation(summary = "Liste les photos d'un don materiel (public)")
+    public List<MediaFileResponse> listForDonation(@PathVariable UUID donationId) {
+        return mediaService.listForDonation(donationId);
+    }
+
     @PatchMapping("/files/{id}/primary")
     @Operation(summary = "Definit une image comme photo principale de la structure")
     public MediaFileResponse markPrimary(@PathVariable String id,

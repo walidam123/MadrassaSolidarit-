@@ -13,5 +13,7 @@ public interface MaterialDonationRepository extends JpaRepository<MaterialDonati
 
     List<MaterialDonation> findByDonorIdOrderByCreatedAtDesc(UUID donorId);
 
+    Page<MaterialDonation> findByDonorId(UUID donorId, Pageable pageable);
+
     Page<MaterialDonation> findByStatus(MaterialDonationStatus status, Pageable pageable);
 }

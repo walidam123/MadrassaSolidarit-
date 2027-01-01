@@ -5,10 +5,12 @@ import {
   Check,
   Edit3,
   ExternalLink,
+  FileDown,
   FileSpreadsheet,
   FileText,
   KeyRound,
   Layers,
+  Loader2,
   Plus,
   Search,
   ShieldAlert,
@@ -19,8 +21,10 @@ import {
 import { adminApi, analyticsApi, donationsApi, mediaApi, needsApi } from '../api/services';
 import { extractErrorMessage } from '../api/http';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
 import { StatusBadge } from '../components/StatusBadge';
 import { AnalyticsCharts } from '../components/AnalyticsCharts';
+import { PaginationBar } from '../components/PaginationBar';
 import {
   MOROCCAN_REGIONS,
   type AuditLogResponse,
@@ -28,6 +32,7 @@ import {
   type DashboardResponse,
   type MediaFileResponse,
   type PayPalDonationResponse,
+  type PayPalDonationStatus,
   type Role,
   type StructureResponse,
   type StructureType,
@@ -35,24 +40,57 @@ import {
   type ValidationStatus,
 } from '../types';
 
+const ENTITY_LABELS: Record<string, string> = {
+  BENEFICIARY_STRUCTURE: 'Structure bénéficiaire',
+  PAYPAL_DONATION: 'Don PayPal',
+  MATERIAL_DONATION: 'Don matériel',
+  DISTRIBUTION: 'Distribution & Réception',
+};
+
 export const AdminSpacePage: React.FC = () => {
   const { user: currentUser } = useAuth();
+  const toast = useToast();
   const [tab, setTab] = useState<'dashboard' | 'structures' | 'categories' | 'users' | 'audit'>('dashboard');
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [structures, setStructures] = useState<StructureResponse[]>([]);
+  const [structPage, setStructPage] = useState(0);
+  const [structSize, setStructSize] = useState(5);
+  const [structTotal, setStructTotal] = useState(0);
+  const [structTotalPages, setStructTotalPages] = useState(0);
+  const [pendingStructuresCount, setPendingStructuresCount] = useState(0);
   const [structureMedia, setStructureMedia] = useState<Record<string, MediaFileResponse[]>>({});
   const [structFilter, setStructFilter] = useState<ValidationStatus | ''>('PENDING');
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
 
+  // Categories CRUD (pagination serveur 5 / 10)
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
+  const [catPage, setCatPage] = useState(0);
+  const [catSize, setCatSize] = useState(5);
+  const [catTotal, setCatTotal] = useState(0);
+  const [catTotalPages, setCatTotalPages] = useState(0);
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
-  const [paypalTx, setPaypalTx] = useState<PayPalDonationResponse[]>([]);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [editCatDesc, setEditCatDesc] = useState('');
 
-  // Users CRUD state
+  // PayPal Supervision + filtres serveur + pagination serveur
+  const [paypalTx, setPaypalTx] = useState<PayPalDonationResponse[]>([]);
+  const [paypalPage, setPaypalPage] = useState(0);
+  const [paypalSize, setPaypalSize] = useState(5);
+  const [paypalTotal, setPaypalTotal] = useState(0);
+  const [paypalTotalPages, setPaypalTotalPages] = useState(0);
+  const [paypalSearch, setPaypalSearch] = useState('');
+  const [paypalStatusFilter, setPaypalStatusFilter] = useState<PayPalDonationStatus | ''>('');
+
+  // Users CRUD state (pagination serveur 5 / 10)
   const [users, setUsers] = useState<UserResponse[]>([]);
+  const [userPage, setUserPage] = useState(0);
+  const [userSize, setUserSize] = useState(10);
+  const [userTotal, setUserTotal] = useState(0);
+  const [userTotalPages, setUserTotalPages] = useState(0);
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<Role | ''>('');
 
@@ -96,32 +134,28 @@ export const AdminSpacePage: React.FC = () => {
   const [resetPwdValue, setResetPwdValue] = useState('');
 
   const [auditLogs, setAuditLogs] = useState<AuditLogResponse[]>([]);
+  const [auditPage, setAuditPage] = useState(0);
+  const [auditSize, setAuditSize] = useState(10);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditTotalPages, setAuditTotalPages] = useState(0);
   const [auditFilter, setAuditFilter] = useState('');
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [dash, structs, cats, txs, usrs, audits] = await Promise.all([
-        analyticsApi.dashboard().catch(() => null),
-        adminApi.listStructures({ status: structFilter, size: 50 }),
-        needsApi.listAllCategoriesAdmin(),
-        donationsApi.listPayPalDonations(0, 30),
-        adminApi.listUsers({ q: userSearch.trim() || undefined, role: userRoleFilter, page: 0, size: 50 }),
-        analyticsApi.auditLogs({ entityType: auditFilter || undefined, size: 40 }).catch(() => ({
-          content: [],
-          totalElements: 0,
-          totalPages: 0,
-          number: 0,
-          size: 40,
-        })),
-      ]);
-      setDashboard(dash);
-      setStructures(structs.content);
-      setCategories(cats);
-      setPaypalTx(txs.content);
-      setUsers(usrs.content);
-      setAuditLogs(audits.content);
+  const loadDashboard = useCallback(async () => {
+    const dash = await analyticsApi.dashboard().catch(() => null);
+    setDashboard(dash);
+  }, []);
 
-      // Charger les images et justificatifs PDF des structures listees
+  const loadStructures = useCallback(async () => {
+    try {
+      const [structs, pendingRes] = await Promise.all([
+        adminApi.listStructures({ status: structFilter, page: structPage, size: structSize }),
+        adminApi.listStructures({ status: 'PENDING', page: 0, size: 1 }),
+      ]);
+      setStructures(structs.content);
+      setStructTotal(structs.totalElements);
+      setStructTotalPages(structs.totalPages);
+      setPendingStructuresCount(pendingRes.totalElements);
+
       const mediaEntries = await Promise.all(
         structs.content.map(async (s) => {
           try {
@@ -134,59 +168,192 @@ export const AdminSpacePage: React.FC = () => {
       );
       setStructureMedia(Object.fromEntries(mediaEntries));
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
     }
-  }, [structFilter, auditFilter, userSearch, userRoleFilter]);
+  }, [structFilter, structPage, structSize, toast]);
+
+  const loadCategories = useCallback(async () => {
+    try {
+      const res = await needsApi.listCategoriesPaged(catPage, catSize);
+      setCategories(res.content);
+      setCatTotal(res.totalElements);
+      setCatTotalPages(res.totalPages);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    }
+  }, [catPage, catSize, toast]);
+
+  const loadPaypal = useCallback(async () => {
+    try {
+      const res = await donationsApi.listPayPalDonations({
+        q: paypalSearch.trim() || undefined,
+        status: paypalStatusFilter,
+        page: paypalPage,
+        size: paypalSize,
+      });
+      setPaypalTx(res.content);
+      setPaypalTotal(res.totalElements);
+      setPaypalTotalPages(res.totalPages);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    }
+  }, [paypalSearch, paypalStatusFilter, paypalPage, paypalSize, toast]);
+
+  const loadUsers = useCallback(async () => {
+    try {
+      const res = await adminApi.listUsers({
+        q: userSearch.trim() || undefined,
+        role: userRoleFilter,
+        page: userPage,
+        size: userSize,
+      });
+      setUsers(res.content);
+      setUserTotal(res.totalElements);
+      setUserTotalPages(res.totalPages);
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    }
+  }, [userSearch, userRoleFilter, userPage, userSize, toast]);
+
+  const loadAudit = useCallback(async () => {
+    try {
+      const res = await analyticsApi.auditLogs({
+        entityType: auditFilter || undefined,
+        page: auditPage,
+        size: auditSize,
+      });
+      setAuditLogs(res.content);
+      setAuditTotal(res.totalElements);
+      setAuditTotalPages(res.totalPages);
+    } catch {
+      setAuditLogs([]);
+      setAuditTotal(0);
+      setAuditTotalPages(0);
+    }
+  }, [auditFilter, auditPage, auditSize]);
+
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadDashboard(), loadStructures(), loadCategories(), loadPaypal(), loadUsers(), loadAudit()]);
+  }, [loadDashboard, loadStructures, loadCategories, loadPaypal, loadUsers, loadAudit]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    loadDashboard();
+  }, [loadDashboard]);
+
+  useEffect(() => {
+    loadStructures();
+  }, [loadStructures]);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
+
+  useEffect(() => {
+    loadPaypal();
+  }, [loadPaypal]);
+
+  useEffect(() => {
+    loadUsers();
+  }, [loadUsers]);
+
+  useEffect(() => {
+    loadAudit();
+  }, [loadAudit]);
 
   const handleValidateStructure = async (id: string, status: 'APPROVED' | 'REJECTED') => {
-    setFeedback(null);
     const reason = rejectReasons[id]?.trim();
     if (status === 'REJECTED' && !reason) {
-      setFeedback({ type: 'err', text: 'Veuillez saisir un motif de rejet obligatoire (RF-04).' });
+      toast.error('Veuillez indiquer un motif avant de rejeter cette structure.');
       return;
     }
+    setBusyId(id);
     try {
       await adminApi.updateStructureStatus(id, status, reason);
-      setFeedback({
-        type: 'ok',
-        text: `Structure ${status === 'APPROVED' ? 'approuvée' : 'rejetée'} (événement Kafka structure.validated publié).`,
-      });
+      toast.success(status === 'APPROVED' ? 'Structure approuvée avec succès.' : 'Structure refusée.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
+  // ---------- Categories CRUD ----------
+
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFeedback(null);
+    setBusyId('cat-create');
     try {
       await needsApi.createCategory({ name: newCatName, description: newCatDesc || undefined });
       setNewCatName('');
       setNewCatDesc('');
-      setFeedback({ type: 'ok', text: 'Catégorie créée.' });
+      toast.success('Catégorie ajoutée.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const startEditCategory = (c: CategoryResponse) => {
+    setEditingCatId(c.id);
+    setEditCatName(c.name);
+    setEditCatDesc(c.description || '');
+  };
+
+  const handleSaveCategory = async (id: string) => {
+    if (!editCatName.trim()) {
+      toast.error('Le nom de la catégorie est obligatoire.');
+      return;
+    }
+    setBusyId(id);
+    try {
+      await needsApi.updateCategory(id, { name: editCatName.trim(), description: editCatDesc.trim() || undefined });
+      setEditingCatId(null);
+      toast.success('Catégorie mise à jour.');
+      await loadAll();
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteCategory = async (c: CategoryResponse) => {
+    if (!window.confirm(`Supprimer définitivement la catégorie « ${c.name} » ?`)) {
+      return;
+    }
+    setBusyId(c.id);
+    try {
+      await needsApi.deleteCategory(c.id);
+      toast.success('Catégorie supprimée.');
+      await loadAll();
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleToggleCategory = async (id: string) => {
+    setBusyId(id);
     try {
       await needsApi.toggleCategory(id);
+      toast.success('Statut de la catégorie mis à jour.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
+  // ---------- Users CRUD ----------
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFeedback(null);
+    setBusyId('user-create');
     try {
       await adminApi.createUser({
         firstName: createForm.firstName,
@@ -220,10 +387,12 @@ export const AdminSpacePage: React.FC = () => {
         city: '',
         address: '',
       });
-      setFeedback({ type: 'ok', text: 'Compte utilisateur créé avec succès.' });
+      toast.success('Compte utilisateur créé avec succès.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -241,7 +410,7 @@ export const AdminSpacePage: React.FC = () => {
   const handleUpdateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser) return;
-    setFeedback(null);
+    setBusyId(editingUser.id);
     try {
       await adminApi.updateUser(editingUser.id, {
         firstName: editForm.firstName,
@@ -251,38 +420,41 @@ export const AdminSpacePage: React.FC = () => {
         role: editForm.role,
       });
       setEditingUser(null);
-      setFeedback({ type: 'ok', text: 'Compte utilisateur modifié avec succès.' });
+      toast.success('Compte utilisateur modifié.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleToggleUser = async (userId: string, enabled: boolean) => {
-    setFeedback(null);
+    setBusyId(userId);
     try {
       await adminApi.updateUserEnabled(userId, enabled);
-      setFeedback({
-        type: 'ok',
-        text: enabled ? 'Compte réactivé.' : 'Compte désactivé et sessions révoquées.',
-      });
+      toast.success(enabled ? 'Compte réactivé.' : 'Compte désactivé.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetPwdUser) return;
-    setFeedback(null);
+    setBusyId(resetPwdUser.id);
     try {
       await adminApi.resetUserPassword(resetPwdUser.id, resetPwdValue);
       setResetPwdUser(null);
       setResetPwdValue('');
-      setFeedback({ type: 'ok', text: 'Nouveau mot de passe défini et sessions actives révoquées.' });
+      toast.success('Mot de passe réinitialisé.');
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -290,15 +462,19 @@ export const AdminSpacePage: React.FC = () => {
     if (!window.confirm(`Supprimer définitivement le compte de ${u.firstName} ${u.lastName} (${u.email}) ?`)) {
       return;
     }
-    setFeedback(null);
+    setBusyId(u.id);
     try {
       await adminApi.deleteUser(u.id);
-      setFeedback({ type: 'ok', text: 'Compte utilisateur supprimé (suppression logique & sessions révoquées).' });
+      toast.success('Compte utilisateur supprimé.');
       await loadAll();
     } catch (err) {
-      setFeedback({ type: 'err', text: extractErrorMessage(err) });
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
     }
   };
+
+  const userById = Object.fromEntries(users.map((u) => [u.id, u]));
 
   return (
     <div className="space-y-6">
@@ -306,7 +482,7 @@ export const AdminSpacePage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Console d’Administration</h1>
           <p className="text-xs text-slate-500">
-            Validation des structures & justificatifs PDF, gestion complète des comptes (RBAC), PayPal et audit Kafka.
+            Validation des structures, gestion des catégories, suivi des dons PayPal, comptes et historique.
           </p>
         </div>
 
@@ -318,7 +494,7 @@ export const AdminSpacePage: React.FC = () => {
             }`}
           >
             <BarChart3 className="h-3.5 w-3.5" />
-            Dashboard Global
+            Tableau de bord
           </button>
           <button
             onClick={() => setTab('structures')}
@@ -328,6 +504,11 @@ export const AdminSpacePage: React.FC = () => {
           >
             <Building2 className="h-3.5 w-3.5" />
             Structures & PDF
+            {pendingStructuresCount > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {pendingStructuresCount}
+              </span>
+            )}
           </button>
           <button
             onClick={() => setTab('categories')}
@@ -345,7 +526,7 @@ export const AdminSpacePage: React.FC = () => {
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            Utilisateurs
+            Utilisateurs ({userTotal})
           </button>
           <button
             onClick={() => setTab('audit')}
@@ -359,27 +540,18 @@ export const AdminSpacePage: React.FC = () => {
         </div>
       </div>
 
-      {feedback && (
-        <div
-          className={`rounded-xl border p-4 text-sm ${
-            feedback.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
-
       {/* TAB 1 : GLOBAL DASHBOARD */}
       {tab === 'dashboard' &&
         (dashboard ? (
           <AnalyticsCharts data={dashboard} />
         ) : (
-          <div className="card text-xs text-slate-500">Chargement du tableau de bord global...</div>
+          <div className="card flex items-center gap-2 text-xs text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+            Chargement des indicateurs...
+          </div>
         ))}
 
-      {/* TAB 2 : VALIDATE BENEFICIARY STRUCTURES WITH GRIDFS IMAGES & PDFs */}
+      {/* TAB 2 : VALIDATE BENEFICIARY STRUCTURES */}
       {tab === 'structures' && (
         <div className="card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -388,18 +560,23 @@ export const AdminSpacePage: React.FC = () => {
             </h2>
             <select
               value={structFilter}
-              onChange={(e) => setStructFilter(e.target.value as ValidationStatus | '')}
-              className="input-field !w-48 !py-1.5 !text-xs"
+              onChange={(e) => {
+                setStructFilter(e.target.value as ValidationStatus | '');
+                setStructPage(0);
+              }}
+              className="input-field !w-52 !py-1.5 !text-xs"
             >
-              <option value="PENDING">En attente (PENDING)</option>
-              <option value="APPROVED">Validées (APPROVED)</option>
-              <option value="REJECTED">Rejetées (REJECTED)</option>
-              <option value="">Toutes</option>
+              <option value="PENDING">En attente de validation</option>
+              <option value="APPROVED">Structures validées</option>
+              <option value="REJECTED">Structures refusées</option>
+              <option value="">Toutes les structures</option>
             </select>
           </div>
 
           {structures.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucune structure trouvée pour ce filtre.</p>
+            <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+              Aucune structure dans cette catégorie pour le moment.
+            </div>
           ) : (
             <div className="space-y-4">
               {structures.map((s) => {
@@ -431,7 +608,7 @@ export const AdminSpacePage: React.FC = () => {
                         </p>
                         {s.description && <p className="text-slate-500">{s.description}</p>}
                         {s.rejectionReason && (
-                          <p className="font-medium text-rose-700">Motif du rejet : {s.rejectionReason}</p>
+                          <p className="font-medium text-rose-700">Motif du refus : {s.rejectionReason}</p>
                         )}
                       </div>
 
@@ -439,7 +616,7 @@ export const AdminSpacePage: React.FC = () => {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             onClick={() => handleValidateStructure(s.id, 'APPROVED')}
-                            disabled={docs.length === 0}
+                            disabled={docs.length === 0 || busyId === s.id}
                             title={
                               docs.length === 0
                                 ? 'Au moins 1 justificatif PDF est requis pour approuver'
@@ -447,7 +624,7 @@ export const AdminSpacePage: React.FC = () => {
                             }
                             className="btn-primary !px-3 !py-1.5 !text-xs disabled:opacity-50"
                           >
-                            <Check className="h-3.5 w-3.5" />
+                            {busyId === s.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                             Approuver
                           </button>
                           <input
@@ -456,21 +633,21 @@ export const AdminSpacePage: React.FC = () => {
                             onChange={(e) =>
                               setRejectReasons((prev) => ({ ...prev, [s.id]: e.target.value }))
                             }
-                            placeholder="Motif en cas de rejet..."
+                            placeholder="Motif en cas de refus..."
                             className="input-field !w-48 !py-1.5 !text-xs"
                           />
                           <button
                             onClick={() => handleValidateStructure(s.id, 'REJECTED')}
+                            disabled={busyId === s.id}
                             className="btn-secondary !px-3 !py-1.5 !text-xs !text-rose-600"
                           >
                             <X className="h-3.5 w-3.5" />
-                            Rejeter
+                            Refuser
                           </button>
                         </div>
                       )}
                     </div>
 
-                    {/* Pièces PDF & miniatures photos */}
                     {(docs.length > 0 || imgs.length > 0) && (
                       <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
                         {docs.map((doc) => (
@@ -508,94 +685,272 @@ export const AdminSpacePage: React.FC = () => {
               })}
             </div>
           )}
+          <PaginationBar
+            page={structPage}
+            size={structSize}
+            totalElements={structTotal}
+            totalPages={structTotalPages}
+            onPageChange={setStructPage}
+            onSizeChange={(next) => {
+              setStructSize(next);
+              setStructPage(0);
+            }}
+          />
         </div>
       )}
 
-      {/* TAB 3 : CATEGORIES & PAYPAL SUPERVISION */}
+      {/* TAB 3 : CATEGORIES (CRUD COMPLET) & PAYPAL SUPERVISION ENRICHIE */}
       {tab === 'categories' && (
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="card space-y-4 lg:col-span-5">
-            <h2 className="text-base font-bold text-slate-900">Nomenclature des catégories (CU-27)</h2>
-            <form onSubmit={handleCreateCategory} className="space-y-3">
+            <h2 className="text-base font-bold text-slate-900">Gestion des catégories</h2>
+            <form onSubmit={handleCreateCategory} className="space-y-2.5">
               <input
                 type="text"
                 required
                 value={newCatName}
                 onChange={(e) => setNewCatName(e.target.value)}
-                placeholder="Nouvelle catégorie..."
-                className="input-field"
+                placeholder="Nom de la nouvelle catégorie *"
+                className="input-field !text-xs"
               />
               <input
                 type="text"
                 value={newCatDesc}
                 onChange={(e) => setNewCatDesc(e.target.value)}
-                placeholder="Description courte..."
-                className="input-field"
+                placeholder="Description courte (optionnel)"
+                className="input-field !text-xs"
               />
-              <button type="submit" className="btn-primary w-full !py-1.5 !text-xs">
+              <button
+                type="submit"
+                disabled={busyId === 'cat-create'}
+                className="btn-primary w-full !py-1.5 !text-xs"
+              >
+                {busyId === 'cat-create' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
                 Ajouter la catégorie
               </button>
             </form>
 
             <div className="divide-y divide-slate-100 text-xs">
               {categories.map((c) => (
-                <div key={c.id} className="flex items-center justify-between py-2.5">
-                  <div>
-                    <p className="font-semibold text-slate-800">{c.name}</p>
-                    <p className="text-[11px] text-slate-500">{c.description}</p>
-                  </div>
-                  <button
-                    onClick={() => handleToggleCategory(c.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                      c.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    {c.active ? 'Active' : 'Désactivée'}
-                  </button>
+                <div key={c.id} className="py-2.5">
+                  {editingCatId === c.id ? (
+                    <div className="space-y-2 rounded-lg bg-slate-50 p-2.5">
+                      <input
+                        type="text"
+                        value={editCatName}
+                        onChange={(e) => setEditCatName(e.target.value)}
+                        className="input-field !py-1 !text-xs"
+                        placeholder="Nom *"
+                      />
+                      <input
+                        type="text"
+                        value={editCatDesc}
+                        onChange={(e) => setEditCatDesc(e.target.value)}
+                        className="input-field !py-1 !text-xs"
+                        placeholder="Description"
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingCatId(null)}
+                          className="btn-secondary !px-2.5 !py-1 !text-xs"
+                        >
+                          Annuler
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === c.id}
+                          onClick={() => handleSaveCategory(c.id)}
+                          className="btn-primary !px-2.5 !py-1 !text-xs"
+                        >
+                          Enregistrer
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-800">{c.name}</p>
+                        {c.description && <p className="truncate text-[11px] text-slate-500">{c.description}</p>}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyId === c.id}
+                          onClick={() => handleToggleCategory(c.id)}
+                          className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                            c.active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {c.active ? 'Active' : 'Désactivée'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditCategory(c)}
+                          className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100"
+                          title="Modifier cette catégorie"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === c.id}
+                          onClick={() => handleDeleteCategory(c)}
+                          className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+                          title="Supprimer cette catégorie"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
+            <PaginationBar
+              page={catPage}
+              size={catSize}
+              totalElements={catTotal}
+              totalPages={catTotalPages}
+              onPageChange={setCatPage}
+              onSizeChange={(next) => {
+                setCatSize(next);
+                setCatPage(0);
+              }}
+            />
           </div>
 
-          <div className="card space-y-3 lg:col-span-7">
-            <h2 className="text-base font-bold text-slate-900">Supervision des transactions PayPal (CU-28)</h2>
+          <div className="card space-y-4 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">Supervision des transactions PayPal</h2>
+              <span className="text-xs text-slate-500">{paypalTotal} transaction(s)</span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={paypalSearch}
+                  onChange={(e) => {
+                    setPaypalSearch(e.target.value);
+                    setPaypalPage(0);
+                  }}
+                  placeholder="Rechercher par donateur, école, besoin ou n° de reçu..."
+                  className="input-field !pl-8 !py-1.5 !text-xs"
+                />
+              </div>
+              <select
+                value={paypalStatusFilter}
+                onChange={(e) => {
+                  setPaypalStatusFilter(e.target.value as PayPalDonationStatus | '');
+                  setPaypalPage(0);
+                }}
+                className="input-field !w-40 !py-1.5 !text-xs"
+              >
+                <option value="">Tous les statuts</option>
+                <option value="COMPLETED">Confirmé</option>
+                <option value="PENDING">En attente</option>
+                <option value="INITIATED">Initié</option>
+                <option value="FAILED">Échoué</option>
+                <option value="REFUNDED">Remboursé</option>
+              </select>
+            </div>
+
             {paypalTx.length === 0 ? (
-              <p className="text-xs text-slate-500">Aucune transaction PayPal enregistrée.</p>
+              <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                Aucune transaction PayPal ne correspond à votre recherche.
+              </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-slate-200 text-slate-500">
                     <tr>
-                      <th className="py-2 pr-3">Order ID</th>
-                      <th className="py-2 pr-3">Capture ID</th>
+                      <th className="py-2 pr-3">Date</th>
+                      <th className="py-2 pr-3">Donateur</th>
+                      <th className="py-2 pr-3">Bénéficiaire / Besoin</th>
                       <th className="py-2 pr-3">Montant</th>
-                      <th className="py-2 pr-3">Équiv. MAD</th>
                       <th className="py-2 pr-3">Statut</th>
+                      <th className="py-2 pr-3">Reçu</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {paypalTx.map((tx) => (
-                      <tr key={tx.id}>
-                        <td className="py-2.5 pr-3 font-mono">{tx.orderId}</td>
-                        <td className="py-2.5 pr-3 font-mono">{tx.captureId || '—'}</td>
-                        <td className="py-2.5 pr-3 font-semibold">
-                          {tx.amount} {tx.currency}
-                        </td>
-                        <td className="py-2.5 pr-3">{tx.equivalentMad ?? '—'} MAD</td>
-                        <td className="py-2.5 pr-3">
-                          <StatusBadge value={tx.status} />
-                        </td>
-                      </tr>
-                    ))}
+                    {paypalTx.map((tx) => {
+                      const dt = tx.paidAt || tx.createdAt;
+                      const fallbackUser = tx.donorId ? userById[tx.donorId] : undefined;
+                      const donorDisplayName =
+                        tx.donorName || (fallbackUser ? `${fallbackUser.firstName} ${fallbackUser.lastName}` : 'Donateur');
+                      const donorDisplayEmail = tx.donorEmail || fallbackUser?.email || null;
+                      return (
+                        <tr key={tx.id}>
+                          <td className="whitespace-nowrap py-2.5 pr-3 text-slate-500">
+                            {dt ? new Date(dt).toLocaleDateString('fr-FR') : '—'}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-semibold text-slate-800">{donorDisplayName}</p>
+                            {donorDisplayEmail && <p className="text-[11px] text-slate-500">{donorDisplayEmail}</p>}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {tx.needId ? (
+                              <>
+                                <p className="font-medium text-slate-800">{tx.needTitle || 'Besoin scolaire'}</p>
+                                <p className="text-[11px] text-emerald-700">
+                                  {tx.beneficiaryName || 'Structure partenaire'}
+                                </p>
+                              </>
+                            ) : (
+                              <span className="text-slate-600">Fonds solidaire général</span>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap py-2.5 pr-3">
+                            <p className="font-semibold text-slate-900">
+                              {tx.amount} {tx.currency}
+                            </p>
+                            {tx.equivalentMad && (
+                              <p className="text-[11px] text-slate-500">≈ {tx.equivalentMad} MAD</p>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <StatusBadge value={tx.status} />
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            {tx.receiptId ? (
+                              <button
+                                type="button"
+                                onClick={() => donationsApi.downloadReceiptPdf(tx.receiptId!, tx.receiptNumber)}
+                                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                                title="Télécharger le reçu PDF"
+                              >
+                                <FileDown className="h-3.5 w-3.5" />
+                                {tx.receiptNumber || 'PDF'}
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
+            <PaginationBar
+              page={paypalPage}
+              size={paypalSize}
+              totalElements={paypalTotal}
+              totalPages={paypalTotalPages}
+              onPageChange={setPaypalPage}
+              onSizeChange={(next) => {
+                setPaypalSize(next);
+                setPaypalPage(0);
+              }}
+            />
           </div>
         </div>
       )}
 
-      {/* TAB 4 : FULL ADMIN USER CRUD (CREATE, EDIT, RESET PASSWORD, ENABLE/DISABLE, DELETE) */}
+      {/* TAB 4 : USERS CRUD */}
       {tab === 'users' && (
         <div className="card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -611,28 +966,33 @@ export const AdminSpacePage: React.FC = () => {
             </button>
           </div>
 
-          {/* Barre de recherche & filtre par role */}
           <div className="flex flex-wrap gap-3">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
+                onChange={(e) => {
+                  setUserSearch(e.target.value);
+                  setUserPage(0);
+                }}
                 placeholder="Rechercher par nom, prénom ou e-mail..."
                 className="input-field !pl-9 !text-xs"
               />
             </div>
             <select
               value={userRoleFilter}
-              onChange={(e) => setUserRoleFilter(e.target.value as Role | '')}
-              className="input-field !w-48 !text-xs"
+              onChange={(e) => {
+                setUserRoleFilter(e.target.value as Role | '');
+                setUserPage(0);
+              }}
+              className="input-field !w-52 !text-xs"
             >
               <option value="">Tous les rôles</option>
-              <option value="DONOR">DONOR (Donateur)</option>
-              <option value="BENEFICIARY">BENEFICIARY (Structure)</option>
-              <option value="LOGISTICS">LOGISTICS (Logistique)</option>
-              <option value="ADMIN">ADMIN (Administrateur)</option>
+              <option value="DONOR">Donateur</option>
+              <option value="BENEFICIARY">Structure bénéficiaire</option>
+              <option value="LOGISTICS">Responsable logistique</option>
+              <option value="ADMIN">Administrateur</option>
             </select>
           </div>
 
@@ -676,7 +1036,7 @@ export const AdminSpacePage: React.FC = () => {
                       </td>
                       <td className="py-2.5 pr-3">
                         <button
-                          disabled={isSelf}
+                          disabled={isSelf || busyId === u.id}
                           onClick={() => handleToggleUser(u.id, !u.enabled)}
                           className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50 ${
                             u.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
@@ -708,7 +1068,7 @@ export const AdminSpacePage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            disabled={isSelf}
+                            disabled={isSelf || busyId === u.id}
                             onClick={() => handleDeleteUser(u)}
                             className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 disabled:opacity-30"
                             title={isSelf ? 'Impossible de supprimer votre propre compte' : 'Supprimer le compte'}
@@ -723,6 +1083,17 @@ export const AdminSpacePage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={userPage}
+            size={userSize}
+            totalElements={userTotal}
+            totalPages={userTotalPages}
+            onPageChange={setUserPage}
+            onSizeChange={(next) => {
+              setUserSize(next);
+              setUserPage(0);
+            }}
+          />
         </div>
       )}
 
@@ -790,10 +1161,10 @@ export const AdminSpacePage: React.FC = () => {
                   onChange={(e) => setCreateForm({ ...createForm, role: e.target.value as Role })}
                   className="input-field"
                 >
-                  <option value="DONOR">DONOR</option>
-                  <option value="BENEFICIARY">BENEFICIARY</option>
-                  <option value="LOGISTICS">LOGISTICS</option>
-                  <option value="ADMIN">ADMIN</option>
+                  <option value="DONOR">Donateur</option>
+                  <option value="BENEFICIARY">Structure bénéficiaire</option>
+                  <option value="LOGISTICS">Responsable logistique</option>
+                  <option value="ADMIN">Administrateur</option>
                 </select>
               </div>
               <div>
@@ -859,7 +1230,7 @@ export const AdminSpacePage: React.FC = () => {
               <button type="button" onClick={() => setShowCreateModal(false)} className="btn-secondary !text-xs">
                 Annuler
               </button>
-              <button type="submit" className="btn-primary !text-xs">
+              <button type="submit" disabled={busyId === 'user-create'} className="btn-primary !text-xs">
                 Créer le compte
               </button>
             </div>
@@ -925,17 +1296,17 @@ export const AdminSpacePage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Rôle RBAC *</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Rôle *</label>
                 <select
                   value={editForm.role}
                   disabled={editingUser.role === 'BENEFICIARY'}
                   onChange={(e) => setEditForm({ ...editForm, role: e.target.value as Role })}
                   className="input-field disabled:opacity-60"
                 >
-                  <option value="DONOR">DONOR</option>
-                  {editingUser.role === 'BENEFICIARY' && <option value="BENEFICIARY">BENEFICIARY</option>}
-                  <option value="LOGISTICS">LOGISTICS</option>
-                  <option value="ADMIN">ADMIN</option>
+                  <option value="DONOR">Donateur</option>
+                  {editingUser.role === 'BENEFICIARY' && <option value="BENEFICIARY">Structure bénéficiaire</option>}
+                  <option value="LOGISTICS">Responsable logistique</option>
+                  <option value="ADMIN">Administrateur</option>
                 </select>
               </div>
             </div>
@@ -944,7 +1315,7 @@ export const AdminSpacePage: React.FC = () => {
               <button type="button" onClick={() => setEditingUser(null)} className="btn-secondary !text-xs">
                 Annuler
               </button>
-              <button type="submit" className="btn-primary !text-xs">
+              <button type="submit" disabled={busyId === editingUser.id} className="btn-primary !text-xs">
                 Enregistrer
               </button>
             </div>
@@ -979,7 +1350,7 @@ export const AdminSpacePage: React.FC = () => {
               <button type="button" onClick={() => setResetPwdUser(null)} className="btn-secondary !text-xs">
                 Annuler
               </button>
-              <button type="submit" className="btn-primary !text-xs">
+              <button type="submit" disabled={busyId === resetPwdUser.id} className="btn-primary !text-xs">
                 Valider
               </button>
             </div>
@@ -987,42 +1358,49 @@ export const AdminSpacePage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5 : IMMUTABLE AUDIT LOGS */}
+      {/* TAB 5 : AUDIT LOGS */}
       {tab === 'audit' && (
         <div className="card space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900">
-              Journal d’audit chronologique immuable (alimenté par Apache Kafka)
-            </h2>
+            <h2 className="text-base font-bold text-slate-900">Historique des opérations et validations</h2>
             <div className="flex items-center gap-2">
               <select
                 value={auditFilter}
-                onChange={(e) => setAuditFilter(e.target.value)}
+                onChange={(e) => {
+                  setAuditFilter(e.target.value);
+                  setAuditPage(0);
+                }}
                 className="input-field !w-56 !py-1.5 !text-xs"
               >
-                <option value="">Toutes les entités</option>
+                <option value="">Toutes les opérations</option>
                 <option value="BENEFICIARY_STRUCTURE">Structures bénéficiaires</option>
                 <option value="PAYPAL_DONATION">Transactions PayPal</option>
                 <option value="MATERIAL_DONATION">Dons matériels</option>
                 <option value="DISTRIBUTION">Distributions & Réceptions</option>
               </select>
-              <button onClick={() => analyticsApi.exportAuditCsv()} className="btn-secondary !py-1.5 !text-xs">
+              <button
+                onClick={() => analyticsApi.exportAuditCsv()}
+                className="btn-secondary !py-1.5 !text-xs"
+                title="Exporter au format Excel (CSV séparé par points-virgules)"
+              >
                 <FileSpreadsheet className="h-3.5 w-3.5" />
-                CSV
+                Exporter Excel (CSV)
               </button>
             </div>
           </div>
 
           {auditLogs.length === 0 ? (
-            <p className="text-xs text-slate-500">Aucune entrée d’audit enregistrée.</p>
+            <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+              Aucune opération enregistrée dans le journal.
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
                   <tr>
-                    <th className="py-2 pr-3">Horodatage</th>
-                    <th className="py-2 pr-3">Entité</th>
-                    <th className="py-2 pr-3">Transition</th>
+                    <th className="py-2 pr-3">Date & Heure</th>
+                    <th className="py-2 pr-3">Type</th>
+                    <th className="py-2 pr-3">Évolution</th>
                     <th className="py-2 pr-3">Détail</th>
                   </tr>
                 </thead>
@@ -1033,10 +1411,7 @@ export const AdminSpacePage: React.FC = () => {
                         {new Date(log.changedAt).toLocaleString('fr-FR')}
                       </td>
                       <td className="py-2.5 pr-3 font-medium text-slate-800">
-                        {log.entityType}
-                        <span className="ml-1 font-mono text-[11px] text-slate-400">
-                          #{log.entityId.slice(0, 8)}
-                        </span>
+                        {ENTITY_LABELS[log.entityType] || log.entityType}
                       </td>
                       <td className="py-2.5 pr-3">
                         {log.oldStatus ? (
@@ -1054,6 +1429,17 @@ export const AdminSpacePage: React.FC = () => {
               </table>
             </div>
           )}
+          <PaginationBar
+            page={auditPage}
+            size={auditSize}
+            totalElements={auditTotal}
+            totalPages={auditTotalPages}
+            onPageChange={setAuditPage}
+            onSizeChange={(next) => {
+              setAuditSize(next);
+              setAuditPage(0);
+            }}
+          />
         </div>
       )}
     </div>

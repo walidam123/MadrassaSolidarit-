@@ -5,6 +5,7 @@ import com.madrassa.media.dto.MediaFileResponse;
 import com.madrassa.media.dto.MediaSummaryResponse;
 import com.madrassa.media.exception.ApiException;
 import com.madrassa.media.model.MediaFile;
+import com.madrassa.media.model.MediaOwnerType;
 import com.madrassa.media.model.MediaType;
 import com.madrassa.media.repository.MediaFileRepository;
 import com.madrassa.media.security.AuthenticatedUser;
@@ -31,6 +32,7 @@ public class MediaService {
 
     public static final int MAX_IMAGES_PER_STRUCTURE = 6;
     public static final int MAX_DOCUMENTS_PER_STRUCTURE = 5;
+    public static final int MAX_IMAGES_PER_ENTITY = 3;
 
     public record DownloadedMedia(MediaFile metadata, InputStreamResource resource) {
     }
@@ -54,11 +56,12 @@ public class MediaService {
         assertOwnerOrAdmin(user, structureId);
         long existingCount = repository.countByStructureIdAndType(structureId, MediaType.IMAGE);
         if (existingCount >= MAX_IMAGES_PER_STRUCTURE) {
-            throw ApiException.conflict("Limite atteinte : maximum " + MAX_IMAGES_PER_STRUCTURE + " photos par structure");
+            throw ApiException.conflict("Limite atteinte : maximum " + MAX_IMAGES_PER_STRUCTURE + " photos par structure.");
         }
         FileMagicValidator.ValidatedMedia valid = validator.validateImage(file);
         boolean primary = existingCount == 0;
-        MediaFile saved = storeInGridFs(structureId, user.userId(), MediaType.IMAGE, valid, primary);
+        MediaFile saved = storeInGridFs(MediaOwnerType.STRUCTURE, structureId, structureId, user.userId(),
+                MediaType.IMAGE, valid, primary);
         return MediaFileResponse.from(saved);
     }
 
@@ -66,22 +69,71 @@ public class MediaService {
         assertOwnerOrAdmin(user, structureId);
         long existingCount = repository.countByStructureIdAndType(structureId, MediaType.DOCUMENT);
         if (existingCount >= MAX_DOCUMENTS_PER_STRUCTURE) {
-            throw ApiException.conflict("Limite atteinte : maximum " + MAX_DOCUMENTS_PER_STRUCTURE + " justificatifs PDF par structure");
+            throw ApiException.conflict("Limite atteinte : maximum " + MAX_DOCUMENTS_PER_STRUCTURE + " justificatifs PDF par structure.");
         }
         FileMagicValidator.ValidatedMedia valid = validator.validatePdf(file);
-        MediaFile saved = storeInGridFs(structureId, user.userId(), MediaType.DOCUMENT, valid, false);
+        MediaFile saved = storeInGridFs(MediaOwnerType.STRUCTURE, structureId, structureId, user.userId(),
+                MediaType.DOCUMENT, valid, false);
         notifyRevalidationIfNeeded(user);
         return MediaFileResponse.from(saved);
     }
 
+    /** Image d'illustration d'un besoin scolaire (structure beneficiaire ou ADMIN). */
+    public MediaFileResponse uploadNeedImage(UUID needId, MultipartFile file, AuthenticatedUser user) {
+        if (user == null) {
+            throw ApiException.unauthorized("Authentification requise.");
+        }
+        if (!user.isAdmin() && !"BENEFICIARY".equals(user.role())) {
+            throw ApiException.forbidden("Seule une structure bénéficiaire ou un administrateur peut illustrer un besoin.");
+        }
+        long existingCount = repository.countByOwnerTypeAndTargetId(MediaOwnerType.NEED, needId);
+        if (existingCount >= MAX_IMAGES_PER_ENTITY) {
+            throw ApiException.conflict("Limite atteinte : maximum " + MAX_IMAGES_PER_ENTITY + " images par besoin.");
+        }
+        FileMagicValidator.ValidatedMedia valid = validator.validateImage(file);
+        MediaFile saved = storeInGridFs(MediaOwnerType.NEED, needId, null, user.userId(),
+                MediaType.IMAGE, valid, existingCount == 0);
+        return MediaFileResponse.from(saved);
+    }
+
+    /** Photo d'un don materiel (donateur ou ADMIN). */
+    public MediaFileResponse uploadDonationImage(UUID donationId, MultipartFile file, AuthenticatedUser user) {
+        if (user == null) {
+            throw ApiException.unauthorized("Authentification requise.");
+        }
+        if (!user.isAdmin() && !"DONOR".equals(user.role())) {
+            throw ApiException.forbidden("Seul un donateur ou un administrateur peut joindre une photo à un don.");
+        }
+        long existingCount = repository.countByOwnerTypeAndTargetId(MediaOwnerType.MATERIAL_DONATION, donationId);
+        if (existingCount >= MAX_IMAGES_PER_ENTITY) {
+            throw ApiException.conflict("Limite atteinte : maximum " + MAX_IMAGES_PER_ENTITY + " photos par don matériel.");
+        }
+        FileMagicValidator.ValidatedMedia valid = validator.validateImage(file);
+        MediaFile saved = storeInGridFs(MediaOwnerType.MATERIAL_DONATION, donationId, null, user.userId(),
+                MediaType.IMAGE, valid, existingCount == 0);
+        return MediaFileResponse.from(saved);
+    }
+
+    public List<MediaFileResponse> listForNeed(UUID needId) {
+        return repository.findByOwnerTypeAndTargetIdOrderByPrimaryImageDescUploadedAtDesc(MediaOwnerType.NEED, needId)
+                .stream().map(MediaFileResponse::from).toList();
+    }
+
+    public List<MediaFileResponse> listForDonation(UUID donationId) {
+        return repository.findByOwnerTypeAndTargetIdOrderByPrimaryImageDescUploadedAtDesc(
+                MediaOwnerType.MATERIAL_DONATION, donationId)
+                .stream().map(MediaFileResponse::from).toList();
+    }
+
     public MediaFileResponse markPrimaryImage(String fileId, AuthenticatedUser user) {
         MediaFile target = findOrThrow(fileId);
-        assertOwnerOrAdmin(user, target.getStructureId());
+        assertCanModify(user, target);
         if (target.getType() != MediaType.IMAGE) {
-            throw ApiException.badRequest("Seule une image peut etre definie comme photo principale");
+            throw ApiException.badRequest("Seule une image peut être définie comme photo principale.");
         }
-        List<MediaFile> images = repository.findByStructureIdAndTypeOrderByPrimaryImageDescUploadedAtDesc(
-                target.getStructureId(), MediaType.IMAGE);
+        List<MediaFile> images = target.resolvedOwnerType() == MediaOwnerType.STRUCTURE
+                ? repository.findByStructureIdAndTypeOrderByPrimaryImageDescUploadedAtDesc(target.getStructureId(), MediaType.IMAGE)
+                : repository.findByOwnerTypeAndTargetIdOrderByPrimaryImageDescUploadedAtDesc(target.resolvedOwnerType(), target.getTargetId());
         for (MediaFile img : images) {
             boolean shouldBePrimary = img.getId().equals(target.getId());
             if (img.isPrimaryImage() != shouldBePrimary) {
@@ -115,41 +167,46 @@ public class MediaService {
         GridFSFile gridFsFile = gridFsTemplate.findOne(
                 Query.query(Criteria.where("_id").is(toObjectId(media.getGridFsId()))));
         if (gridFsFile == null) {
-            throw ApiException.notFound("Contenu binaire introuvable dans GridFS");
+            throw ApiException.notFound("Fichier introuvable.");
         }
         try {
             GridFsResource resource = gridFsTemplate.getResource(gridFsFile);
             return new DownloadedMedia(media, new InputStreamResource(resource.getInputStream()));
         } catch (IOException e) {
-            throw ApiException.unavailable("Erreur de lecture du fichier depuis MongoDB GridFS");
+            throw ApiException.unavailable("Impossible de lire le fichier pour le moment. Veuillez réessayer.");
         }
     }
 
     public void delete(String fileId, AuthenticatedUser user) {
         MediaFile media = findOrThrow(fileId);
-        assertOwnerOrAdmin(user, media.getStructureId());
+        assertCanModify(user, media);
 
         gridFsTemplate.delete(Query.query(Criteria.where("_id").is(toObjectId(media.getGridFsId()))));
         repository.delete(media);
 
         if (media.getType() == MediaType.IMAGE && media.isPrimaryImage()) {
-            List<MediaFile> remaining = repository.findByStructureIdAndTypeOrderByPrimaryImageDescUploadedAtDesc(
-                    media.getStructureId(), MediaType.IMAGE);
+            List<MediaFile> remaining = media.resolvedOwnerType() == MediaOwnerType.STRUCTURE
+                    ? repository.findByStructureIdAndTypeOrderByPrimaryImageDescUploadedAtDesc(media.getStructureId(), MediaType.IMAGE)
+                    : repository.findByOwnerTypeAndTargetIdOrderByPrimaryImageDescUploadedAtDesc(media.resolvedOwnerType(), media.getTargetId());
             if (!remaining.isEmpty()) {
                 MediaFile nextPrimary = remaining.get(0);
                 nextPrimary.setPrimaryImage(true);
                 repository.save(nextPrimary);
             }
         }
-        if (media.getType() == MediaType.DOCUMENT) {
+        if (media.getType() == MediaType.DOCUMENT && media.resolvedOwnerType() == MediaOwnerType.STRUCTURE) {
             notifyRevalidationIfNeeded(user);
         }
     }
 
-    private MediaFile storeInGridFs(UUID structureId, UUID ownerUserId, MediaType type,
-                                    FileMagicValidator.ValidatedMedia valid, boolean primaryImage) {
+    private MediaFile storeInGridFs(MediaOwnerType ownerType, UUID targetId, UUID structureId, UUID ownerUserId,
+                                    MediaType type, FileMagicValidator.ValidatedMedia valid, boolean primaryImage) {
         DBObject meta = new BasicDBObject();
-        meta.put("structureId", structureId.toString());
+        meta.put("ownerType", ownerType.name());
+        meta.put("targetId", targetId.toString());
+        if (structureId != null) {
+            meta.put("structureId", structureId.toString());
+        }
         meta.put("ownerUserId", ownerUserId.toString());
         meta.put("type", type.name());
 
@@ -161,6 +218,8 @@ public class MediaService {
 
         MediaFile entity = new MediaFile(
                 UUID.randomUUID().toString(),
+                ownerType,
+                targetId,
                 structureId,
                 ownerUserId,
                 type,
@@ -181,21 +240,37 @@ public class MediaService {
 
     private MediaFile findOrThrow(String id) {
         return repository.findById(id)
-                .orElseThrow(() -> ApiException.notFound("Fichier introuvable"));
+                .orElseThrow(() -> ApiException.notFound("Fichier introuvable."));
+    }
+
+    private static void assertCanModify(AuthenticatedUser user, MediaFile media) {
+        if (user == null) {
+            throw ApiException.unauthorized("Authentification requise.");
+        }
+        if (user.isAdmin()) {
+            return;
+        }
+        if (media.resolvedOwnerType() == MediaOwnerType.STRUCTURE) {
+            assertOwnerOrAdmin(user, media.getStructureId());
+            return;
+        }
+        if (!user.userId().equals(media.getOwnerUserId())) {
+            throw ApiException.forbidden("Accès refusé : vous n'êtes pas propriétaire de ce fichier.");
+        }
     }
 
     private static void assertOwnerOrAdmin(AuthenticatedUser user, UUID structureId) {
         if (user == null) {
-            throw ApiException.unauthorized("Authentification requise");
+            throw ApiException.unauthorized("Authentification requise.");
         }
         if (!user.canAccessStructurePrivateMedia(structureId)) {
-            throw ApiException.forbidden("Acces refuse : seuls la structure proprietaire et un administrateur sont autorises");
+            throw ApiException.forbidden("Accès refusé : seuls la structure propriétaire et un administrateur sont autorisés.");
         }
     }
 
     private static ObjectId toObjectId(String hex) {
         if (hex == null || !ObjectId.isValid(hex)) {
-            throw ApiException.notFound("Identifiant GridFS invalide");
+            throw ApiException.notFound("Identifiant de fichier invalide.");
         }
         return new ObjectId(hex);
     }

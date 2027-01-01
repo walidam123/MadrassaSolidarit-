@@ -60,5 +60,6 @@ class ReceiptPdfGeneratorTest {
 
         assertTrue(pdf.length > 2000);
         assertTrue(new String(pdf, 0, 5, StandardCharsets.US_ASCII).startsWith("%PDF-"));
+        assertTrue("k***@example.com".equals(ReceiptPdfGenerator.maskEmail("karim.bennani@example.com")));
     }
 }

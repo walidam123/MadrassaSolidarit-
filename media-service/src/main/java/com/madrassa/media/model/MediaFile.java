@@ -14,6 +14,12 @@ public class MediaFile {
     private String id;
 
     @Indexed
+    private MediaOwnerType ownerType = MediaOwnerType.STRUCTURE;
+
+    @Indexed
+    private UUID targetId;
+
+    @Indexed
     private UUID structureId;
 
     private UUID ownerUserId;
@@ -38,7 +44,16 @@ public class MediaFile {
     public MediaFile(String id, UUID structureId, UUID ownerUserId, MediaType type,
                      String originalName, String contentType, long size,
                      String gridFsId, boolean primaryImage, LocalDateTime uploadedAt) {
+        this(id, MediaOwnerType.STRUCTURE, structureId, structureId, ownerUserId, type,
+                originalName, contentType, size, gridFsId, primaryImage, uploadedAt);
+    }
+
+    public MediaFile(String id, MediaOwnerType ownerType, UUID targetId, UUID structureId,
+                     UUID ownerUserId, MediaType type, String originalName, String contentType,
+                     long size, String gridFsId, boolean primaryImage, LocalDateTime uploadedAt) {
         this.id = id;
+        this.ownerType = ownerType != null ? ownerType : MediaOwnerType.STRUCTURE;
+        this.targetId = targetId != null ? targetId : structureId;
         this.structureId = structureId;
         this.ownerUserId = ownerUserId;
         this.type = type;
@@ -50,8 +65,18 @@ public class MediaFile {
         this.uploadedAt = uploadedAt;
     }
 
+    public MediaOwnerType resolvedOwnerType() {
+        return ownerType != null ? ownerType : MediaOwnerType.STRUCTURE;
+    }
+
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }
+
+    public MediaOwnerType getOwnerType() { return ownerType; }
+    public void setOwnerType(MediaOwnerType ownerType) { this.ownerType = ownerType; }
+
+    public UUID getTargetId() { return targetId; }
+    public void setTargetId(UUID targetId) { this.targetId = targetId; }
 
     public UUID getStructureId() { return structureId; }
     public void setStructureId(UUID structureId) { this.structureId = structureId; }

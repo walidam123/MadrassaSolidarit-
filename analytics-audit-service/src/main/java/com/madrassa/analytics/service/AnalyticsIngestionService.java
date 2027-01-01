@@ -91,7 +91,7 @@ public class AnalyticsIngestionService {
                 event.actorId(), event.occurredAt(), comment);
 
         if (event.newStatus() == MaterialDonationStatus.ACCEPTED
-                && event.oldStatus() != MaterialDonationStatus.ACCEPTED
+                && (event.oldStatus() == null || event.oldStatus() == MaterialDonationStatus.PROPOSED)
                 && event.acceptedQuantity() != null && event.acceptedQuantity() > 0) {
             LocalDate date = event.occurredAt() != null ? event.occurredAt().toLocalDate() : LocalDate.now();
             DailyMetricSnapshot snapshot = getOrCreateSnapshot(date, "GLOBAL", "ALL");

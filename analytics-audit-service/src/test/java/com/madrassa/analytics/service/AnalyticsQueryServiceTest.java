@@ -63,7 +63,7 @@ class AnalyticsQueryServiceTest {
     }
 
     @Test
-    void exportAuditCsv_addsUtf8Bom_escapesCommas_andNeutralizesFormulaInjection() {
+    void exportAuditCsv_addsUtf8Bom_usesSemicolonColumns_andNeutralizesFormulaInjection() {
         StatusAuditLog log = new StatusAuditLog();
         log.setId(UUID.randomUUID());
         log.setEntityType("MATERIAL_DONATION");
@@ -71,17 +71,18 @@ class AnalyticsQueryServiceTest {
         log.setOldStatus("PROPOSED");
         log.setNewStatus("ACCEPTED");
         log.setChangedAt(LocalDateTime.of(2026, 12, 18, 12, 0));
-        log.setComment("=CMD|' /C calc'!A0, note \"test\"");
+        log.setComment("=CMD|' /C calc'!A0; note \"test\"");
         when(auditRepository.findAllByOrderByChangedAtDesc()).thenReturn(List.of(log));
 
         String csv = new String(service.exportAuditCsv(), StandardCharsets.UTF_8);
 
-        assertTrue(csv.startsWith("\uFEFFid,changedAt,entityType,entityId,oldStatus,newStatus,actorId,comment\n"));
-        assertTrue(csv.contains("\"'=CMD|' /C calc'!A0, note \"\"test\"\"\""));
+        assertTrue(csv.startsWith("\uFEFFsep=;\r\nIdentifiant;Date et heure;Type d'entité;Référence entité;Ancien statut;Nouveau statut;Acteur;Commentaire\r\n"));
+        assertTrue(csv.contains("18/12/2026 12:00:00"));
+        assertTrue(csv.contains("\"'=CMD|' /C calc'!A0; note \"\"test\"\"\""));
     }
 
     @Test
-    void exportMetricsCsv_rendersSnapshotRows() {
+    void exportMetricsCsv_rendersSnapshotRowsInSemicolonColumns() {
         DailyMetricSnapshot s = new DailyMetricSnapshot();
         s.setSnapshotDate(LocalDate.of(2026, 12, 18));
         s.setRegion("GLOBAL");
@@ -92,6 +93,7 @@ class AnalyticsQueryServiceTest {
 
         String csv = new String(service.exportMetricsCsv(), StandardCharsets.UTF_8);
 
-        assertTrue(csv.contains("2026-12-18,GLOBAL,ALL,0,0,30,540.00"));
+        assertTrue(csv.startsWith("\uFEFFsep=;\r\nDate;Région;Catégorie;"));
+        assertTrue(csv.contains("18/12/2026;GLOBAL;ALL;0;0;30;540.00"));
     }
 }

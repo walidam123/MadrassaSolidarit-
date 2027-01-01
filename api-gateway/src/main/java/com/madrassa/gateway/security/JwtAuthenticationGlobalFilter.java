@@ -47,7 +47,8 @@ public class JwtAuthenticationGlobalFilter implements GlobalFilter, Ordered {
     private static final List<String> PUBLIC_GET = List.of(
             "/api/needs/**", "/api/categories/**", "/api/analytics/public/**",
             "/api/donations/receipts/verify/**",
-            "/api/media/files/**", "/api/media/structures/**");
+            "/api/media/files/**", "/api/media/structures/**",
+            "/api/media/needs/**", "/api/media/donations/**");
 
     private final AntPathMatcher matcher = new AntPathMatcher();
     private final SecretKey key;

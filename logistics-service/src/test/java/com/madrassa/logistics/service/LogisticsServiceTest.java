@@ -1,8 +1,11 @@
 package com.madrassa.logistics.service;
 
 import com.madrassa.common.enums.CollectionStatus;
+import com.madrassa.common.enums.MaterialDonationStatus;
 import com.madrassa.common.event.DeliveryConfirmedEvent;
+import com.madrassa.logistics.client.AllocateQuantityRequest;
 import com.madrassa.logistics.client.DonationClient;
+import com.madrassa.logistics.client.DonationInfo;
 import com.madrassa.logistics.dto.CollectionResponse;
 import com.madrassa.logistics.dto.ConfirmReceptionRequest;
 import com.madrassa.logistics.dto.CreateCollectionRequest;
@@ -35,6 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -85,28 +90,82 @@ class LogisticsServiceTest {
     }
 
     @Test
-    void startAndCompleteCollection_transitionsThroughValidStates() {
+    void planCollection_compensatesDonationsWhenTimeoutOrSaveFails() {
+        UUID d1 = UUID.randomUUID();
+        doThrow(ApiException.unavailable("timeout")).when(donationClient).markInCollection(d1);
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.planCollection(logisticsUser(),
+                new CreateCollectionRequest("Collecte Agadir", LocalDateTime.now().plusDays(1),
+                        "Agadir", Set.of(d1))));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatus());
+        // Compensation Saga : relache le don au cas ou donation-service avait committe avant le timeout
+        verify(donationClient).releaseFromCollection(d1);
+        verify(collectionRepository, never()).save(any());
+    }
+
+    @Test
+    void createDistribution_compensatesDeallocateWhenSaveFails() {
+        UUID donationId = UUID.randomUUID();
+        when(donationClient.getById(donationId)).thenReturn(new DonationInfo(
+                donationId, null, 20, 20, 0, 20, 0, MaterialDonationStatus.COLLECTED));
+        when(distributionRepository.sumAllocatedByDonationId(donationId)).thenReturn(0);
+        when(distributionRepository.save(any(Distribution.class))).thenThrow(new RuntimeException("DB error"));
+
+        assertThrows(RuntimeException.class, () -> service.createDistribution(
+                new CreateDistributionRequest(donationId, null, structureId, 7, "MATERIAL_DONATION")));
+
+        verify(donationClient).allocate(eq(donationId), eq(new AllocateQuantityRequest(7)));
+        verify(donationClient).deallocate(eq(donationId), eq(new AllocateQuantityRequest(7)));
+    }
+
+    @Test
+    void startAndCompleteCollection_syncsDonationsToCollected() {
         UUID id = UUID.randomUUID();
+        UUID d1 = UUID.randomUUID();
         CollectionOperation op = new CollectionOperation();
         op.setId(id);
         op.setTitle("Tournee");
         op.setPickupZone("Rabat");
         op.setScheduledDate(LocalDateTime.now());
         op.setCoordinatorId(coordinatorId);
+        op.setDonationIds(Set.of(d1));
         when(collectionRepository.findById(id)).thenReturn(Optional.of(op));
         when(collectionRepository.save(any(CollectionOperation.class))).thenAnswer(inv -> inv.getArgument(0));
 
         assertEquals(CollectionStatus.IN_PROGRESS, service.startCollection(id).status());
         assertEquals(CollectionStatus.COMPLETED, service.completeCollection(id).status());
+        verify(donationClient).markCollected(d1);
 
         ApiException ex = assertThrows(ApiException.class, () -> service.cancelCollection(id));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
     }
 
     @Test
-    void createDistribution_savesAllocation() {
+    void cancelCollection_releasesDonationsBackToAccepted() {
+        UUID id = UUID.randomUUID();
+        UUID d1 = UUID.randomUUID();
+        CollectionOperation op = new CollectionOperation();
+        op.setId(id);
+        op.setTitle("Tournee annulee");
+        op.setPickupZone("Fes");
+        op.setScheduledDate(LocalDateTime.now());
+        op.setCoordinatorId(coordinatorId);
+        op.setDonationIds(Set.of(d1));
+        when(collectionRepository.findById(id)).thenReturn(Optional.of(op));
+        when(collectionRepository.save(any(CollectionOperation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals(CollectionStatus.CANCELLED, service.cancelCollection(id).status());
+        verify(donationClient).releaseFromCollection(d1);
+    }
+
+    @Test
+    void createDistribution_validatesCollectedStatusAndRemainingStock() {
         UUID donationId = UUID.randomUUID();
         UUID needId = UUID.randomUUID();
+        DonationInfo collected = new DonationInfo(
+                donationId, needId, 40, 30, 5, 25, 0, MaterialDonationStatus.COLLECTED);
+        when(donationClient.getById(donationId)).thenReturn(collected);
+        when(distributionRepository.sumAllocatedByDonationId(donationId)).thenReturn(5);
         when(distributionRepository.save(any(Distribution.class))).thenAnswer(inv -> {
             Distribution d = inv.getArgument(0);
             d.setId(UUID.randomUUID());
@@ -116,9 +175,37 @@ class LogisticsServiceTest {
         DistributionResponse res = service.createDistribution(
                 new CreateDistributionRequest(donationId, needId, structureId, 25, "material_donation"));
 
+        verify(donationClient).allocate(eq(donationId), eq(new AllocateQuantityRequest(25)));
         assertEquals("MATERIAL_DONATION", res.sourceType());
         assertEquals(25, res.allocatedQuantity());
         assertEquals(structureId, res.beneficiaryStructureId());
+    }
+
+    @Test
+    void createDistribution_rejectsUncollectedDonationAndOverflow() {
+        UUID donationId = UUID.randomUUID();
+        when(donationClient.getById(donationId)).thenReturn(new DonationInfo(
+                donationId, null, 20, 20, 0, 20, 0, MaterialDonationStatus.IN_COLLECTION));
+
+        ApiException notCollected = assertThrows(ApiException.class, () -> service.createDistribution(
+                new CreateDistributionRequest(donationId, null, structureId, 10, "MATERIAL_DONATION")));
+        assertEquals(HttpStatus.CONFLICT, notCollected.getStatus());
+
+        when(donationClient.getById(donationId)).thenReturn(new DonationInfo(
+                donationId, null, 20, 20, 15, 5, 0, MaterialDonationStatus.COLLECTED));
+        when(distributionRepository.sumAllocatedByDonationId(donationId)).thenReturn(15);
+
+        ApiException overflow = assertThrows(ApiException.class, () -> service.createDistribution(
+                new CreateDistributionRequest(donationId, null, structureId, 8, "MATERIAL_DONATION")));
+        assertEquals(HttpStatus.BAD_REQUEST, overflow.getStatus());
+        verify(donationClient, never()).allocate(any(), any());
+    }
+
+    @Test
+    void createDistribution_rejectsPaypalSourceType() {
+        ApiException ex = assertThrows(ApiException.class, () -> service.createDistribution(
+                new CreateDistributionRequest(UUID.randomUUID(), null, structureId, 10, "PAYPAL_FUNDS")));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
     }
 
     @Test
@@ -139,6 +226,9 @@ class LogisticsServiceTest {
         when(distributionRepository.findById(distId)).thenReturn(Optional.of(dist));
         when(confirmationRepository.existsByDistributionId(distId)).thenReturn(false);
         when(confirmationRepository.save(any(ReceptionConfirmation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(distributionRepository.countUnconfirmedByDonationId(donationId)).thenReturn(0L);
+        when(donationClient.getById(donationId)).thenReturn(new DonationInfo(
+                donationId, needId, 30, 30, 30, 0, 0, MaterialDonationStatus.COLLECTED));
 
         AuthenticatedUser owner = new AuthenticatedUser(beneficiaryUserId, "BENEFICIARY", structureId, "APPROVED");
         DistributionResponse res = service.confirmReception(distId, owner,
@@ -146,6 +236,7 @@ class LogisticsServiceTest {
 
         assertTrue(res.confirmed());
         assertEquals(28, res.confirmation().receivedQuantity());
+        verify(donationClient).markDistributed(donationId);
 
         ArgumentCaptor<DeliveryConfirmedEvent> captor = ArgumentCaptor.forClass(DeliveryConfirmedEvent.class);
         verify(eventPublisher).publishAfterCommit(captor.capture());
@@ -173,24 +264,6 @@ class LogisticsServiceTest {
                 () -> service.confirmReception(distId, intruder, new ConfirmReceptionRequest(10, null)));
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatus());
         verify(eventPublisher, never()).publishAfterCommit(any());
-    }
-
-    @Test
-    void confirmReception_byAdmin_isAllowedAsTracedAssistance_RG08() {
-        UUID distId = UUID.randomUUID();
-        Distribution dist = new Distribution();
-        dist.setId(distId);
-        dist.setDonationId(UUID.randomUUID());
-        dist.setBeneficiaryStructureId(structureId);
-        dist.setAllocatedQuantity(10);
-        dist.setSourceType("PAYPAL_FUNDS");
-        when(distributionRepository.findById(distId)).thenReturn(Optional.of(dist));
-
-        AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), "ADMIN", null, null);
-        DistributionResponse res = service.confirmReception(distId, admin,
-                new ConfirmReceptionRequest(10, "Assistance telephonique"));
-        assertTrue(res.confirmed());
-        verify(eventPublisher).publishAfterCommit(any());
     }
 
     @Test

@@ -51,7 +51,7 @@ public class DistributionController {
     public Page<DistributionResponse> list(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(required = false) UUID structureId,
-            @PageableDefault(size = 20, sort = "distributionDate", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 5, sort = "distributionDate", direction = Sort.Direction.DESC) Pageable pageable) {
         return logisticsService.listDistributions(user, structureId, pageable);
     }
 

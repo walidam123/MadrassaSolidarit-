@@ -16,6 +16,7 @@ import type {
   NeedStatus,
   Page,
   PayPalDonationResponse,
+  PayPalDonationStatus,
   PayPalOrderResponse,
   PriorityLevel,
   PublicImpactSummary,
@@ -106,6 +107,32 @@ export const mediaApi = {
     ).data;
   },
 
+  listForNeed: async (needId: string) =>
+    (await http.get<MediaFileResponse[]>(`/api/media/needs/${needId}`)).data,
+
+  uploadNeedImage: async (needId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return (
+      await http.post<MediaFileResponse>(`/api/media/needs/${needId}/images`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data;
+  },
+
+  listForDonation: async (donationId: string) =>
+    (await http.get<MediaFileResponse[]>(`/api/media/donations/${donationId}`)).data,
+
+  uploadDonationImage: async (donationId: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return (
+      await http.post<MediaFileResponse>(`/api/media/donations/${donationId}/images`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data;
+  },
+
   markPrimary: async (fileId: string) =>
     (await http.patch<MediaFileResponse>(`/api/media/files/${fileId}/primary`)).data,
 
@@ -127,8 +154,18 @@ export const needsApi = {
 
   listAllCategoriesAdmin: async () => (await http.get<CategoryResponse[]>('/api/categories/all')).data,
 
+  listCategoriesPaged: async (page = 0, size = 5) =>
+    (await http.get<Page<CategoryResponse>>('/api/categories/paged', { params: { page, size } })).data,
+
   createCategory: async (payload: { name: string; description?: string }) =>
     (await http.post<CategoryResponse>('/api/categories', payload)).data,
+
+  updateCategory: async (id: string, payload: { name: string; description?: string }) =>
+    (await http.put<CategoryResponse>(`/api/categories/${id}`, payload)).data,
+
+  deleteCategory: async (id: string) => {
+    await http.delete(`/api/categories/${id}`);
+  },
 
   toggleCategory: async (id: string) =>
     (await http.patch<CategoryResponse>(`/api/categories/${id}/toggle`)).data,
@@ -171,7 +208,7 @@ export const needsApi = {
 export const donationsApi = {
   proposeMaterial: async (payload: {
     needId?: string | null;
-    categoryId: string;
+    categoryId?: string | null;
     description: string;
     condition: ItemCondition;
     proposedQuantity: number;
@@ -179,8 +216,11 @@ export const donationsApi = {
     notes?: string;
   }) => (await http.post<MaterialDonationResponse>('/api/donations/material', payload)).data,
 
-  myMaterialDonations: async () =>
-    (await http.get<MaterialDonationResponse[]>('/api/donations/material/my')).data,
+  myMaterialDonations: async (page = 0, size = 5) =>
+    (await http.get<Page<MaterialDonationResponse>>('/api/donations/material/my', { params: { page, size } })).data,
+
+  getMaterialDonationById: async (id: string) =>
+    (await http.get<MaterialDonationResponse>(`/api/donations/material/${id}`)).data,
 
   listMaterialDonations: async (params: { status?: MaterialDonationStatus | ''; page?: number; size?: number }) => {
     const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
@@ -203,11 +243,15 @@ export const donationsApi = {
   capturePayPalOrder: async (orderId: string) =>
     (await http.post<PayPalDonationResponse>(`/api/donations/paypal/orders/${orderId}/capture`)).data,
 
-  myPayPalDonations: async () =>
-    (await http.get<PayPalDonationResponse[]>('/api/donations/paypal/my')).data,
+  myPayPalDonations: async (page = 0, size = 5) =>
+    (await http.get<Page<PayPalDonationResponse>>('/api/donations/paypal/my', { params: { page, size } })).data,
 
-  listPayPalDonations: async (page = 0, size = 25) =>
-    (await http.get<Page<PayPalDonationResponse>>('/api/donations/paypal', { params: { page, size } })).data,
+  listPayPalDonations: async (
+    params: { q?: string; status?: PayPalDonationStatus | ''; page?: number; size?: number } = {}
+  ) => {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+    return (await http.get<Page<PayPalDonationResponse>>('/api/donations/paypal', { params: clean })).data;
+  },
 
   downloadReceiptPdf: (receiptId: string, receiptNumber?: string | null) =>
     downloadAuthenticatedFile(`/api/donations/receipts/${receiptId}/pdf`, `${receiptNumber || 'recu'}.pdf`),

@@ -49,7 +49,7 @@ public class AdminUserController {
     public Page<UserResponse> list(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) Role role,
-            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return adminUserService.list(q, role, pageable);
     }
 
