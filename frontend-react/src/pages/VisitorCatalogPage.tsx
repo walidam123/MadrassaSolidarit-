@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Building2, CheckCircle2, Filter, Heart, MapPin, Package, Search, Sparkles } from 'lucide-react';
 import { analyticsApi, mediaApi, needsApi } from '../api/services';
 import { extractErrorMessage } from '../api/http';
@@ -339,10 +339,14 @@ export const VisitorCatalogPage: React.FC = () => {
 
                   <h2 className="text-base font-bold text-slate-900">{need.title}</h2>
                   {need.beneficiaryStructureName && (
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-800">
+                    <Link
+                      to={`/structures/${need.beneficiaryStructureId}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 hover:text-emerald-600 hover:underline"
+                      title="Voir la fiche de l'établissement et sa localisation Google Maps"
+                    >
                       <Building2 className="h-3.5 w-3.5 text-emerald-600" />
                       <span>{need.beneficiaryStructureName}</span>
-                    </div>
+                    </Link>
                   )}
                   {need.description && (
                     <p className="line-clamp-2 text-xs text-slate-600">{need.description}</p>

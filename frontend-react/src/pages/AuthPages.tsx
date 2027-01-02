@@ -380,12 +380,16 @@ export const RegisterPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Adresse complète</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Adresse complète (utilisée pour la localisation Google Maps) *
+                </label>
                 <input
                   type="text"
+                  required
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   className="input-field"
+                  placeholder="Ex : 15 Avenue Hassan II, Quartier Talborjt..."
                 />
               </div>
 

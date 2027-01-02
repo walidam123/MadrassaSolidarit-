@@ -13,6 +13,8 @@ public record StructureResponse(
         String province,
         String city,
         String address,
+        Double latitude,
+        Double longitude,
         String documentUrl,
         String description,
         ValidationStatus validationStatus,

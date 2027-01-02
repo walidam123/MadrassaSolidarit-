@@ -20,6 +20,7 @@ public record MaterialDonationResponse(
         Integer remainingQuantity,
         Integer deliveredQuantity,
         String pickupCity,
+        String notes,
         MaterialDonationStatus status,
         LocalDateTime createdAt) {
 
@@ -29,6 +30,6 @@ public record MaterialDonationResponse(
                 d.getDescription(), d.getCondition(),
                 d.getProposedQuantity(), d.getAcceptedQuantity(),
                 d.safeAllocatedQuantity(), d.remainingQuantity(), d.safeDeliveredQuantity(),
-                d.getPickupCity(), d.getStatus(), d.getCreatedAt());
+                d.getPickupCity(), d.getNotes(), d.getStatus(), d.getCreatedAt());
     }
 }

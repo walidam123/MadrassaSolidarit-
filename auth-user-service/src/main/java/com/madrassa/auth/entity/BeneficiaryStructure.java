@@ -29,6 +29,12 @@ public class BeneficiaryStructure extends BaseEntity {
     private String city;
     private String address;
 
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
     @Column(name = "document_url", length = 500)
     private String documentUrl;
 
@@ -72,6 +78,10 @@ public class BeneficiaryStructure extends BaseEntity {
     public void setCity(String city) { this.city = city; }
     public String getAddress() { return address; }
     public void setAddress(String address) { this.address = address; }
+    public Double getLatitude() { return latitude; }
+    public void setLatitude(Double latitude) { this.latitude = latitude; }
+    public Double getLongitude() { return longitude; }
+    public void setLongitude(Double longitude) { this.longitude = longitude; }
     public String getDocumentUrl() { return documentUrl; }
     public void setDocumentUrl(String documentUrl) { this.documentUrl = documentUrl; }
     public ValidationStatus getValidationStatus() { return validationStatus; }

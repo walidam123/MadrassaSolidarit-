@@ -1,6 +1,7 @@
 package com.madrassa.logistics.service;
 
 import com.madrassa.common.enums.CollectionStatus;
+import com.madrassa.common.enums.ItemCondition;
 import com.madrassa.common.enums.MaterialDonationStatus;
 import com.madrassa.common.event.DeliveryConfirmedEvent;
 import com.madrassa.logistics.client.AllocateQuantityRequest;
@@ -11,6 +12,8 @@ import com.madrassa.logistics.dto.ConfirmReceptionRequest;
 import com.madrassa.logistics.dto.CreateCollectionRequest;
 import com.madrassa.logistics.dto.CreateDistributionRequest;
 import com.madrassa.logistics.dto.DistributionResponse;
+import com.madrassa.logistics.dto.ReportDeliveryIssueRequest;
+import com.madrassa.logistics.dto.ResolveDeliveryIssueRequest;
 import com.madrassa.logistics.entity.CollectionOperation;
 import com.madrassa.logistics.entity.Distribution;
 import com.madrassa.logistics.entity.ReceptionConfirmation;
@@ -116,6 +119,42 @@ class LogisticsServiceTest {
 
         verify(donationClient).allocate(eq(donationId), eq(new AllocateQuantityRequest(7)));
         verify(donationClient).deallocate(eq(donationId), eq(new AllocateQuantityRequest(7)));
+    }
+
+    @Test
+    void planCollection_rejectsDonationAlreadyInActiveCollection() {
+        UUID d1 = UUID.randomUUID();
+        when(collectionRepository.existsActiveCollectionForDonation(d1)).thenReturn(true);
+
+        ApiException ex = assertThrows(ApiException.class, () -> service.planCollection(logisticsUser(),
+                new CreateCollectionRequest("Collecte doublon", LocalDateTime.now().plusDays(1),
+                        "Rabat", Set.of(d1))));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+        verify(donationClient, never()).markInCollection(any());
+        verify(collectionRepository, never()).save(any());
+    }
+
+    @Test
+    void createDistribution_snapshotsDonationDetailsForBeneficiaryDisplay() {
+        UUID donationId = UUID.randomUUID();
+        UUID needId = UUID.randomUUID();
+        when(donationClient.getById(donationId)).thenReturn(new DonationInfo(
+                donationId, needId, 10, 10, 0, 10, 0, MaterialDonationStatus.COLLECTED,
+                "Cartables complets CP", ItemCondition.NEW, "Agadir", "Avec trousses incluses"));
+        when(distributionRepository.sumAllocatedByDonationId(donationId)).thenReturn(0);
+        when(distributionRepository.save(any(Distribution.class))).thenAnswer(inv -> {
+            Distribution d = inv.getArgument(0);
+            d.setId(UUID.randomUUID());
+            return d;
+        });
+
+        DistributionResponse res = service.createDistribution(
+                new CreateDistributionRequest(donationId, needId, structureId, 6, "MATERIAL_DONATION"));
+
+        assertEquals("Cartables complets CP", res.donationDescription());
+        assertEquals("NEW", res.donationCondition());
+        assertEquals("Agadir", res.donationPickupCity());
+        assertEquals("Avec trousses incluses", res.donationNotes());
     }
 
     @Test
@@ -297,5 +336,38 @@ class LogisticsServiceTest {
                 () -> service.confirmReception(distId, owner, new ConfirmReceptionRequest(10, null)));
         assertEquals(HttpStatus.CONFLICT, ex.getStatus());
         verify(eventPublisher, never()).publishAfterCommit(any());
+    }
+
+    @Test
+    void reportAndResolveDeliveryIssue_worksForOwnerBeneficiaryAndLogistics() {
+        UUID distId = UUID.randomUUID();
+        Distribution dist = new Distribution();
+        dist.setId(distId);
+        dist.setBeneficiaryStructureId(structureId);
+        dist.setAllocatedQuantity(10);
+        when(distributionRepository.findById(distId)).thenReturn(Optional.of(dist));
+        when(distributionRepository.save(any(Distribution.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Un autre etablissement ne peut pas signaler sur cette livraison
+        AuthenticatedUser intruder = new AuthenticatedUser(UUID.randomUUID(), "BENEFICIARY", UUID.randomUUID(), "APPROVED");
+        ApiException forbidden = assertThrows(ApiException.class, () -> service.reportDeliveryIssue(
+                distId, intruder, new ReportDeliveryIssueRequest("NOT_RECEIVED", "Intrus")));
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatus());
+
+        // L'etablissement destinataire signale une non-reception
+        AuthenticatedUser owner = new AuthenticatedUser(UUID.randomUUID(), "BENEFICIARY", structureId, "APPROVED");
+        DistributionResponse reported = service.reportDeliveryIssue(
+                distId, owner, new ReportDeliveryIssueRequest("NOT_RECEIVED", "Colis non arrivé à l'école"));
+        assertNotNull(reported.issue());
+        assertEquals("NOT_RECEIVED", reported.issue().type());
+        assertEquals("Colis non arrivé à l'école", reported.issue().comment());
+        assertEquals(false, reported.issue().resolved());
+
+        // La logistique repond et resout le signalement
+        DistributionResponse resolved = service.resolveDeliveryIssue(
+                distId, new ResolveDeliveryIssueRequest("Nouvelle livraison prévue demain matin"));
+        assertNotNull(resolved.issue());
+        assertTrue(resolved.issue().resolved());
+        assertEquals("Nouvelle livraison prévue demain matin", resolved.issue().resolutionNote());
     }
 }

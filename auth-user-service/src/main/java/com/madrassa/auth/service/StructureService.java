@@ -14,14 +14,19 @@ import com.madrassa.auth.exception.NotFoundException;
 import com.madrassa.auth.messaging.StructureEventPublisher;
 import com.madrassa.auth.repository.BeneficiaryStructureRepository;
 import com.madrassa.auth.repository.UserRepository;
+import com.madrassa.common.enums.StructureType;
 import com.madrassa.common.enums.ValidationStatus;
 import com.madrassa.common.event.StructureValidatedEvent;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -47,6 +52,42 @@ public class StructureService {
                 ? structureRepository.findAll(pageable)
                 : structureRepository.findByValidationStatus(status, pageable);
         return page.map(UserMapper::toResponse);
+    }
+
+    /** Annuaire public pagine des ecoles et associations validees (APPROVED uniquement). */
+    @Transactional(readOnly = true)
+    public Page<StructureResponse> listPublicApproved(String q, String region, StructureType type, Pageable pageable) {
+        Specification<BeneficiaryStructure> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(root.get("validationStatus"), ValidationStatus.APPROVED));
+            if (region != null && !region.isBlank()) {
+                predicates.add(cb.equal(cb.lower(root.get("region")), region.trim().toLowerCase()));
+            }
+            if (type != null) {
+                predicates.add(cb.equal(root.get("type"), type));
+            }
+            if (q != null && !q.isBlank()) {
+                String pattern = "%" + q.trim().toLowerCase() + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(cb.coalesce(root.get("name"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("city"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("province"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("region"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("address"), "")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("description"), "")), pattern)));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return structureRepository.findAll(spec, pageable).map(UserMapper::toPublicResponse);
+    }
+
+    /** Fiche publique detaillee d'une structure validee (APPROVED). */
+    @Transactional(readOnly = true)
+    public StructureResponse getPublicApproved(UUID structureId) {
+        BeneficiaryStructure s = structureRepository
+                .findByIdAndValidationStatus(structureId, ValidationStatus.APPROVED)
+                .orElseThrow(() -> new NotFoundException("Établissement ou association introuvable."));
+        return UserMapper.toPublicResponse(s);
     }
 
     /**
@@ -110,10 +151,12 @@ public class StructureService {
         s.setName(newName);
         s.setType(req.type());
         s.setRegion(req.region().trim());
-        s.setProvince(req.province());
+        s.setProvince(req.province() != null && !req.province().isBlank() ? req.province().trim() : null);
         s.setCity(req.city().trim());
-        s.setAddress(req.address());
-        s.setDescription(req.description());
+        s.setAddress(req.address() != null && !req.address().isBlank() ? req.address().trim() : null);
+        s.setLatitude(req.latitude());
+        s.setLongitude(req.longitude());
+        s.setDescription(req.description() != null && !req.description().isBlank() ? req.description().trim() : null);
 
         if (legalChange && s.getValidationStatus() == ValidationStatus.APPROVED) {
             s.markPending();

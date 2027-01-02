@@ -1223,6 +1223,13 @@ export const AdminSpacePage: React.FC = () => {
                     className="input-field"
                   />
                 </div>
+                <input
+                  type="text"
+                  placeholder="Adresse complète (localisation Google Maps)"
+                  value={createForm.address}
+                  onChange={(e) => setCreateForm({ ...createForm, address: e.target.value })}
+                  className="input-field"
+                />
               </div>
             )}
 

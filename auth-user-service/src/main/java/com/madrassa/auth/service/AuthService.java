@@ -150,12 +150,14 @@ public class AuthService {
         BeneficiaryStructure s = new BeneficiaryStructure();
         s.setName(r.name().trim());
         s.setType(r.type());
-        s.setRegion(r.region());
-        s.setProvince(r.province());
-        s.setCity(r.city());
-        s.setAddress(r.address());
+        s.setRegion(r.region() != null ? r.region().trim() : null);
+        s.setProvince(r.province() != null && !r.province().isBlank() ? r.province().trim() : null);
+        s.setCity(r.city() != null ? r.city().trim() : null);
+        s.setAddress(r.address() != null && !r.address().isBlank() ? r.address().trim() : null);
+        s.setLatitude(r.latitude());
+        s.setLongitude(r.longitude());
         s.setDocumentUrl(r.documentUrl());
-        s.setDescription(r.description());
+        s.setDescription(r.description() != null && !r.description().isBlank() ? r.description().trim() : null);
         s.setValidationStatus(ValidationStatus.PENDING);
         return s;
     }

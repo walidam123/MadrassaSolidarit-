@@ -43,6 +43,8 @@ export const authApi = {
       province?: string;
       city: string;
       address?: string;
+      latitude?: number | null;
+      longitude?: number | null;
       description?: string;
       documentUrl?: string;
     };
@@ -73,11 +75,28 @@ export const authApi = {
     province?: string;
     city: string;
     address?: string;
+    latitude?: number | null;
+    longitude?: number | null;
     description?: string;
   }) => (await http.put<StructureResponse>('/api/users/me/structure', payload)).data,
 
   revalidateMyStructure: async () =>
     (await http.post<StructureResponse>('/api/users/me/structure/revalidate')).data,
+};
+
+export const structuresApi = {
+  list: async (params: {
+    q?: string;
+    region?: string;
+    type?: StructureType | '';
+    page?: number;
+    size?: number;
+  } = {}) => {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+    return (await http.get<Page<StructureResponse>>('/api/structures', { params: clean })).data;
+  },
+
+  getById: async (id: string) => (await http.get<StructureResponse>(`/api/structures/${id}`)).data,
 };
 
 export const mediaApi = {
@@ -297,6 +316,16 @@ export const logisticsApi = {
 
   confirmReception: async (distributionId: string, payload: { receivedQuantity: number; comment?: string }) =>
     (await http.post<DistributionResponse>(`/api/logistics/distributions/${distributionId}/confirm`, payload)).data,
+
+  reportDeliveryIssue: async (distributionId: string, payload: { issueType: string; comment: string }) =>
+    (await http.post<DistributionResponse>(`/api/logistics/distributions/${distributionId}/report-issue`, payload)).data,
+
+  resolveDeliveryIssue: async (distributionId: string, resolutionNote?: string) =>
+    (
+      await http.patch<DistributionResponse>(`/api/logistics/distributions/${distributionId}/resolve-issue`, {
+        resolutionNote: resolutionNote || undefined,
+      })
+    ).data,
 };
 
 export const analyticsApi = {

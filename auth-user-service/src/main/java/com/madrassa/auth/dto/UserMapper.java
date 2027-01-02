@@ -18,7 +18,17 @@ public final class UserMapper {
             return null;
         }
         return new StructureResponse(s.getId(), s.getName(), s.getType(), s.getRegion(), s.getProvince(),
-                s.getCity(), s.getAddress(), s.getDocumentUrl(), s.getDescription(), s.getValidationStatus(),
-                s.getRejectionReason());
+                s.getCity(), s.getAddress(), s.getLatitude(), s.getLongitude(),
+                s.getDocumentUrl(), s.getDescription(), s.getValidationStatus(), s.getRejectionReason());
+    }
+
+    /** Vue publique pour visiteurs et donateurs : masque documentUrl et rejectionReason. */
+    public static StructureResponse toPublicResponse(BeneficiaryStructure s) {
+        if (s == null) {
+            return null;
+        }
+        return new StructureResponse(s.getId(), s.getName(), s.getType(), s.getRegion(), s.getProvince(),
+                s.getCity(), s.getAddress(), s.getLatitude(), s.getLongitude(),
+                null, s.getDescription(), s.getValidationStatus(), null);
     }
 }

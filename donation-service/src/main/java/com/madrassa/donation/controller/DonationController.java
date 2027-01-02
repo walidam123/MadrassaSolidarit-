@@ -68,8 +68,8 @@ public class DonationController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('LOGISTICS','ADMIN')")
-    @Operation(summary = "Detail d'un don materiel avec son stock restant (LOGISTICS, ADMIN)")
+    @PreAuthorize("hasAnyRole('LOGISTICS','ADMIN','BENEFICIARY')")
+    @Operation(summary = "Detail d'un don materiel avec son stock restant")
     public MaterialDonationResponse getById(@PathVariable UUID id) {
         return materialDonationService.getById(id);
     }

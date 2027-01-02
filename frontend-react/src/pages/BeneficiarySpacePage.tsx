@@ -1,6 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertTriangle, Building2, CheckCircle2, ClipboardCheck, Loader2, PlusCircle, School, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  ClipboardCheck,
+  Loader2,
+  MapPin,
+  MessageSquare,
+  Package,
+  PlusCircle,
+  School,
+  Tag,
+  Truck,
+  XCircle,
+} from 'lucide-react';
 import { authApi, logisticsApi, mediaApi, needsApi } from '../api/services';
 import { extractErrorMessage } from '../api/http';
 import { useAuth } from '../context/AuthContext';
@@ -9,9 +24,12 @@ import { StatusBadge } from '../components/StatusBadge';
 import { StructureMediaManager } from '../components/StructureMediaManager';
 import { ImagePickerField } from '../components/ImagePickerField';
 import { PaginationBar } from '../components/PaginationBar';
+import { GoogleMapEmbed } from '../components/GoogleMapEmbed';
 import {
+  DELIVERY_ISSUE_LABELS,
   MOROCCAN_REGIONS,
   type CategoryResponse,
+  type DeliveryIssueType,
   type DistributionResponse,
   type NeedResponse,
   type PriorityLevel,
@@ -38,6 +56,8 @@ export const BeneficiarySpacePage: React.FC = () => {
 
   const [needImages, setNeedImages] = useState<Record<string, string | null>>({});
   const [distributions, setDistributions] = useState<DistributionResponse[]>([]);
+  const [distDonationImages, setDistDonationImages] = useState<Record<string, string | null>>({});
+  const [distNeedsById, setDistNeedsById] = useState<Record<string, NeedResponse>>({});
   const [distPage, setDistPage] = useState(0);
   const [distSize, setDistSize] = useState(5);
   const [distTotal, setDistTotal] = useState(0);
@@ -65,6 +85,12 @@ export const BeneficiarySpacePage: React.FC = () => {
   const [structProvince, setStructProvince] = useState(structure?.province || '');
   const [structCity, setStructCity] = useState(structure?.city || '');
   const [structAddress, setStructAddress] = useState(structure?.address || '');
+  const [structLatitude, setStructLatitude] = useState(
+    structure?.latitude != null ? String(structure.latitude) : ''
+  );
+  const [structLongitude, setStructLongitude] = useState(
+    structure?.longitude != null ? String(structure.longitude) : ''
+  );
   const [structDesc, setStructDesc] = useState(structure?.description || '');
   const [savingStructure, setSavingStructure] = useState(false);
 
@@ -74,6 +100,12 @@ export const BeneficiarySpacePage: React.FC = () => {
   const [confirmComment, setConfirmComment] = useState('');
   const [confirmingBusy, setConfirmingBusy] = useState(false);
 
+  // Signalement d'anomalie / non-reception vers la logistique
+  const [reportingId, setReportingId] = useState<string | null>(null);
+  const [issueType, setIssueType] = useState<DeliveryIssueType>('NOT_RECEIVED');
+  const [issueComment, setIssueComment] = useState('');
+  const [reportingBusy, setReportingBusy] = useState(false);
+
   useEffect(() => {
     if (structure) {
       setStructName(structure.name);
@@ -82,6 +114,8 @@ export const BeneficiarySpacePage: React.FC = () => {
       setStructProvince(structure.province || '');
       setStructCity(structure.city);
       setStructAddress(structure.address || '');
+      setStructLatitude(structure.latitude != null ? String(structure.latitude) : '');
+      setStructLongitude(structure.longitude != null ? String(structure.longitude) : '');
       setStructDesc(structure.description || '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -160,6 +194,62 @@ export const BeneficiarySpacePage: React.FC = () => {
     };
   }, [myNeeds, needImages]);
 
+  // Charger les photos des dons materiels affectes et les titres des besoins cibles
+  useEffect(() => {
+    const missingImgs = distributions
+      .map((d) => d.donationId)
+      .filter((id) => Boolean(id) && !(id in distDonationImages));
+    if (missingImgs.length === 0) return;
+    let active = true;
+    Promise.all(
+      missingImgs.map(async (id) => {
+        try {
+          const files = await mediaApi.listForDonation(id);
+          return [id, files[0] ? mediaApi.publicFileUrl(files[0].id) : null] as const;
+        } catch {
+          return [id, null] as const;
+        }
+      })
+    ).then((entries) => {
+      if (active) setDistDonationImages((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [distributions, distDonationImages]);
+
+  useEffect(() => {
+    const knownNeedIds = new Set([...myNeeds.map((n) => n.id), ...Object.keys(distNeedsById)]);
+    const missingNeedIds = Array.from(
+      new Set(
+        distributions
+          .map((d) => d.needId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0 && !knownNeedIds.has(id))
+      )
+    );
+    if (missingNeedIds.length === 0) return;
+    let active = true;
+    Promise.all(
+      missingNeedIds.map(async (nid) => {
+        try {
+          const n = await needsApi.getById(nid);
+          return [nid, n] as const;
+        } catch {
+          return null;
+        }
+      })
+    ).then((res) => {
+      if (!active) return;
+      const found = res.filter((r): r is readonly [string, NeedResponse] => r !== null);
+      if (found.length > 0) {
+        setDistNeedsById((prev) => ({ ...prev, ...Object.fromEntries(found) }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [distributions, myNeeds, distNeedsById]);
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!needImage) {
@@ -200,6 +290,12 @@ export const BeneficiarySpacePage: React.FC = () => {
 
   const handleUpdateStructure = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedLat = structLatitude.trim() ? Number(structLatitude.replace(',', '.')) : null;
+    const parsedLng = structLongitude.trim() ? Number(structLongitude.replace(',', '.')) : null;
+    if ((parsedLat !== null && Number.isNaN(parsedLat)) || (parsedLng !== null && Number.isNaN(parsedLng))) {
+      toast.error('Les coordonnées GPS doivent être des nombres valides (ex : 30.4278 et -9.5981).');
+      return;
+    }
     setSavingStructure(true);
     try {
       const updated = await authApi.updateMyStructure({
@@ -209,6 +305,8 @@ export const BeneficiarySpacePage: React.FC = () => {
         province: structProvince || undefined,
         city: structCity,
         address: structAddress || undefined,
+        latitude: parsedLat,
+        longitude: parsedLng,
         description: structDesc || undefined,
       });
       await refreshProfile();
@@ -260,6 +358,28 @@ export const BeneficiarySpacePage: React.FC = () => {
       toast.error(extractErrorMessage(err));
     } finally {
       setConfirmingBusy(false);
+    }
+  };
+
+  const handleReportIssue = async (distId: string) => {
+    if (!issueComment.trim()) {
+      toast.error('Veuillez décrire le problème constaté pour informer l’agent logistique.');
+      return;
+    }
+    setReportingBusy(true);
+    try {
+      await logisticsApi.reportDeliveryIssue(distId, {
+        issueType,
+        comment: issueComment.trim(),
+      });
+      setReportingId(null);
+      setIssueComment('');
+      toast.success('Votre signalement a été transmis à l’équipe logistique.');
+      await loadDistributions();
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setReportingBusy(false);
     }
   };
 
@@ -654,80 +774,239 @@ export const BeneficiarySpacePage: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {distributions.map((d) => (
-                <div
-                  key={d.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center"
-                >
-                  <div className="space-y-1 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-slate-900">
-                        Lot de {d.allocatedQuantity} unité(s) allouées
-                      </span>
-                      <StatusBadge value={d.sourceType} />
-                    </div>
-                    <p className="text-slate-500">
-                      Affecté le {new Date(d.distributionDate).toLocaleDateString('fr-FR')}
-                    </p>
-                    {d.confirmed && d.confirmation && (
-                      <p className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Réception confirmée ({d.confirmation.receivedQuantity} u.) —{' '}
-                        {d.confirmation.comment || 'Matériel conforme'}
-                      </p>
-                    )}
-                  </div>
+              {distributions.map((d) => {
+                const imgUrl = distDonationImages[d.donationId];
+                const linkedNeed = d.needId
+                  ? myNeeds.find((n) => n.id === d.needId) || distNeedsById[d.needId] || null
+                  : null;
+                const conditionLabel =
+                  d.donationCondition === 'NEW'
+                    ? 'Neuf'
+                    : d.donationCondition === 'GOOD_CONDITION'
+                    ? 'Bon état'
+                    : null;
+                return (
+                  <div
+                    key={d.id}
+                    className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 p-4 lg:flex-row lg:items-center"
+                  >
+                    <div className="flex items-start gap-3.5">
+                      {imgUrl ? (
+                        <a href={imgUrl} target="_blank" rel="noreferrer" className="shrink-0" title="Voir la photo en grand">
+                          <img
+                            src={imgUrl}
+                            alt={d.donationDescription || 'Photo du don'}
+                            className="h-20 w-24 rounded-lg border border-slate-200 object-cover"
+                          />
+                        </a>
+                      ) : (
+                        <div className="flex h-20 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-lg bg-slate-100 text-[10px] text-slate-400">
+                          <Package className="h-5 w-5" />
+                          <span>Sans photo</span>
+                        </div>
+                      )}
 
-                  <div>
-                    {d.confirmed ? (
-                      <StatusBadge value="DISTRIBUTED" />
-                    ) : confirmingId === d.id ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={d.allocatedQuantity}
-                          value={receivedQty}
-                          onChange={(e) => setReceivedQty(Number(e.target.value))}
-                          className="input-field !w-20 !py-1 !text-xs"
-                          title="Quantité réellement reçue"
-                        />
-                        <input
-                          type="text"
-                          value={confirmComment}
-                          onChange={(e) => setConfirmComment(e.target.value)}
-                          placeholder="Remarque..."
-                          className="input-field !w-40 !py-1 !text-xs"
-                        />
-                        <button
-                          disabled={confirmingBusy}
-                          onClick={() => handleConfirmReception(d.id)}
-                          className="btn-primary !px-3 !py-1 !text-xs"
-                        >
-                          {confirmingBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-                          Valider
-                        </button>
-                        <button
-                          onClick={() => setConfirmingId(null)}
-                          className="btn-secondary !px-2.5 !py-1 !text-xs"
-                        >
-                          Annuler
-                        </button>
+                      <div className="space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">
+                            {d.donationDescription || `Lot de ${d.allocatedQuantity} unité(s)`}
+                          </span>
+                          <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
+                            {d.allocatedQuantity} unité{d.allocatedQuantity > 1 ? 's' : ''} allouée
+                            {d.allocatedQuantity > 1 ? 's' : ''}
+                          </span>
+                          {conditionLabel && (
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                              État : {conditionLabel}
+                            </span>
+                          )}
+                          <StatusBadge value={d.sourceType} />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                            Affecté le {new Date(d.distributionDate).toLocaleDateString('fr-FR')}
+                          </span>
+                          {d.donationPickupCity && (
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                              Provenance : <strong>{d.donationPickupCity}</strong>
+                            </span>
+                          )}
+                          {d.collectionTitle && (
+                            <span className="inline-flex items-center gap-1">
+                              <Truck className="h-3.5 w-3.5 text-indigo-600" />
+                              Collecte : <strong>{d.collectionTitle}</strong>
+                            </span>
+                          )}
+                        </div>
+
+                        {linkedNeed ? (
+                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-emerald-50/80 px-2.5 py-1 text-[11px] text-emerald-900">
+                            <Tag className="h-3 w-3 text-emerald-600" />
+                            <span>
+                              Pour votre besoin : <strong>{linkedNeed.title}</strong> ({linkedNeed.categoryName})
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-slate-500">Affectation directe à votre établissement</p>
+                        )}
+
+                        {d.donationNotes && (
+                          <p className="inline-flex items-start gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1 text-[11px] text-slate-600">
+                            <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-slate-400" />
+                            <span>Note du donateur : « {d.donationNotes} »</span>
+                          </p>
+                        )}
+
+                        {d.issue && !d.issue.resolved && (
+                          <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                            <p className="inline-flex items-center gap-1.5 font-bold text-amber-900">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                              Anomalie signalée à la logistique :{' '}
+                              {DELIVERY_ISSUE_LABELS[d.issue.type] || d.issue.type}
+                            </p>
+                            <p className="mt-0.5 text-amber-900">« {d.issue.comment} »</p>
+                            <p className="mt-0.5 text-[10px] text-amber-700">
+                              Signalé le {new Date(d.issue.reportedAt).toLocaleString('fr-FR')} — en attente de réponse
+                              de l’équipe logistique.
+                            </p>
+                          </div>
+                        )}
+
+                        {d.issue && d.issue.resolved && (
+                          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-[11px] text-emerald-950">
+                            <p className="font-semibold text-emerald-800">
+                              Réponse logistique (Anomalie prise en charge) :
+                            </p>
+                            <p className="mt-0.5">{d.issue.resolutionNote}</p>
+                          </div>
+                        )}
+
+                        {d.confirmed && d.confirmation && (
+                          <p className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Réception confirmée ({d.confirmation.receivedQuantity} u. le{' '}
+                            {new Date(d.confirmation.receivedAt).toLocaleDateString('fr-FR')}) —{' '}
+                            {d.confirmation.comment || 'Matériel conforme'}
+                          </p>
+                        )}
                       </div>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          setConfirmingId(d.id);
-                          setReceivedQty(d.allocatedQuantity);
-                        }}
-                        className="btn-primary !py-1.5 !text-xs"
-                      >
-                        Confirmer la réception
-                      </button>
-                    )}
+                    </div>
+
+                    <div className="shrink-0">
+                      {d.confirmed ? (
+                        <StatusBadge value="DISTRIBUTED" />
+                      ) : confirmingId === d.id ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={d.allocatedQuantity}
+                            value={receivedQty}
+                            onChange={(e) => setReceivedQty(Number(e.target.value))}
+                            className="input-field !w-20 !py-1 !text-xs"
+                            title="Quantité réellement reçue"
+                          />
+                          <input
+                            type="text"
+                            value={confirmComment}
+                            onChange={(e) => setConfirmComment(e.target.value)}
+                            placeholder="Remarque..."
+                            className="input-field !w-40 !py-1 !text-xs"
+                          />
+                          <button
+                            disabled={confirmingBusy}
+                            onClick={() => handleConfirmReception(d.id)}
+                            className="btn-primary !px-3 !py-1 !text-xs"
+                          >
+                            {confirmingBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                            Valider
+                          </button>
+                          <button
+                            onClick={() => setConfirmingId(null)}
+                            className="btn-secondary !px-2.5 !py-1 !text-xs"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      ) : reportingId === d.id ? (
+                        <div className="w-full space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 sm:w-80">
+                          <p className="text-xs font-bold text-amber-950">
+                            Signaler une anomalie à la logistique
+                          </p>
+                          <select
+                            value={issueType}
+                            onChange={(e) => setIssueType(e.target.value as DeliveryIssueType)}
+                            className="input-field !py-1.5 !text-xs"
+                          >
+                            <option value="NOT_RECEIVED">Don non reçu</option>
+                            <option value="WRONG_QUANTITY">Quantité incorrecte ou manquante</option>
+                            <option value="DAMAGED_ITEMS">Matériel endommagé</option>
+                            <option value="WRONG_ITEMS">Matériel non conforme à l’affectation</option>
+                            <option value="OTHER">Autre anomalie</option>
+                          </select>
+                          <textarea
+                            rows={2}
+                            value={issueComment}
+                            onChange={(e) => setIssueComment(e.target.value)}
+                            placeholder="Précisez l’erreur ou l’absence de réception pour l’agent logistique..."
+                            className="input-field !text-xs"
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReportingId(null);
+                                setIssueComment('');
+                              }}
+                              className="btn-secondary !px-2.5 !py-1 !text-xs"
+                            >
+                              Annuler
+                            </button>
+                            <button
+                              type="button"
+                              disabled={reportingBusy || !issueComment.trim()}
+                              onClick={() => handleReportIssue(d.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                            >
+                              {reportingBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                              Envoyer à la logistique
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            onClick={() => {
+                              setReportingId(null);
+                              setConfirmingId(d.id);
+                              setReceivedQty(d.allocatedQuantity);
+                            }}
+                            className="btn-primary !py-1.5 !text-xs"
+                          >
+                            Confirmer la réception
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmingId(null);
+                              setReportingId(d.id);
+                              setIssueType((d.issue?.type as DeliveryIssueType) || 'NOT_RECEIVED');
+                              setIssueComment(d.issue?.comment || '');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                            {d.issue && !d.issue.resolved ? 'Modifier le signalement' : 'Signaler un problème'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           <PaginationBar
@@ -820,15 +1099,55 @@ export const BeneficiarySpacePage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-700">Adresse</label>
+                <label className="mb-1 block text-xs font-medium text-slate-700">Adresse complète (Google Maps) *</label>
                 <input
                   type="text"
+                  required
                   value={structAddress}
                   onChange={(e) => setStructAddress(e.target.value)}
                   className="input-field"
+                  placeholder="Ex : 15 Avenue Hassan II, Quartier..."
                 />
               </div>
             </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Latitude GPS <span className="font-normal text-slate-400">(optionnel)</span>
+                </label>
+                <input
+                  type="text"
+                  value={structLatitude}
+                  onChange={(e) => setStructLatitude(e.target.value)}
+                  className="input-field"
+                  placeholder="Ex : 30.4278"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Longitude GPS <span className="font-normal text-slate-400">(optionnel)</span>
+                </label>
+                <input
+                  type="text"
+                  value={structLongitude}
+                  onChange={(e) => setStructLongitude(e.target.value)}
+                  className="input-field"
+                  placeholder="Ex : -9.5981"
+                />
+              </div>
+            </div>
+
+            <GoogleMapEmbed
+              name={structName || structure.name}
+              address={structAddress}
+              city={structCity}
+              province={structProvince}
+              region={structRegion}
+              latitude={structLatitude.trim() && !Number.isNaN(Number(structLatitude)) ? Number(structLatitude) : null}
+              longitude={structLongitude.trim() && !Number.isNaN(Number(structLongitude)) ? Number(structLongitude) : null}
+              heightClass="h-44"
+            />
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Présentation de la structure</label>

@@ -11,6 +11,8 @@ import com.madrassa.logistics.dto.ConfirmReceptionRequest;
 import com.madrassa.logistics.dto.CreateCollectionRequest;
 import com.madrassa.logistics.dto.CreateDistributionRequest;
 import com.madrassa.logistics.dto.DistributionResponse;
+import com.madrassa.logistics.dto.ReportDeliveryIssueRequest;
+import com.madrassa.logistics.dto.ResolveDeliveryIssueRequest;
 import com.madrassa.logistics.entity.CollectionOperation;
 import com.madrassa.logistics.entity.Distribution;
 import com.madrassa.logistics.entity.ReceptionConfirmation;
@@ -29,13 +31,19 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class LogisticsService {
 
     private static final Logger log = LoggerFactory.getLogger(LogisticsService.class);
+    private static final Set<String> ALLOWED_ISSUE_TYPES = Set.of(
+            "NOT_RECEIVED", "WRONG_QUANTITY", "DAMAGED_ITEMS", "WRONG_ITEMS", "OTHER");
 
     private final CollectionOperationRepository collectionRepository;
     private final DistributionRepository distributionRepository;
@@ -59,6 +67,12 @@ public class LogisticsService {
 
     @Transactional
     public CollectionResponse planCollection(AuthenticatedUser coordinator, CreateCollectionRequest req) {
+        for (UUID donationId : req.donationIds()) {
+            if (collectionRepository.existsActiveCollectionForDonation(donationId)) {
+                throw ApiException.conflict(
+                        "Un des dons sélectionnés est déjà rattaché à une tournée de collecte active.");
+            }
+        }
         List<UUID> marked = new ArrayList<>();
         try {
             for (UUID donationId : req.donationIds()) {
@@ -190,6 +204,10 @@ public class LogisticsService {
             dist.setAllocatedQuantity(req.allocatedQuantity());
             dist.setSourceType(sourceType);
             dist.setDistributionDate(LocalDateTime.now());
+            dist.setDonationDescription(donation.description());
+            dist.setDonationCondition(donation.condition() != null ? donation.condition().name() : null);
+            dist.setDonationPickupCity(donation.pickupCity());
+            dist.setDonationNotes(donation.notes());
             return DistributionResponse.from(distributionRepository.save(dist));
         } catch (RuntimeException ex) {
             try {
@@ -203,17 +221,64 @@ public class LogisticsService {
 
     @Transactional(readOnly = true)
     public Page<DistributionResponse> listDistributions(AuthenticatedUser user, UUID structureId, Pageable pageable) {
+        Page<Distribution> page;
         if ("BENEFICIARY".equals(user.role())) {
             if (user.structureId() == null) {
                 throw ApiException.forbidden("Structure bénéficiaire non associée à votre compte.");
             }
-            return distributionRepository.findByBeneficiaryStructureId(user.structureId(), pageable)
-                    .map(DistributionResponse::from);
+            page = distributionRepository.findByBeneficiaryStructureId(user.structureId(), pageable);
+        } else {
+            page = structureId == null
+                    ? distributionRepository.findAll(pageable)
+                    : distributionRepository.findByBeneficiaryStructureId(structureId, pageable);
         }
-        Page<Distribution> page = structureId == null
-                ? distributionRepository.findAll(pageable)
-                : distributionRepository.findByBeneficiaryStructureId(structureId, pageable);
-        return page.map(DistributionResponse::from);
+        return enrichDistributions(page);
+    }
+
+    /** Enrichit la page courante (5 ou 10 elements) avec le nom de la collecte et les details du don si absents. */
+    private Page<DistributionResponse> enrichDistributions(Page<Distribution> page) {
+        if (page.isEmpty()) {
+            return page.map(DistributionResponse::from);
+        }
+        Set<UUID> donationIds = new HashSet<>();
+        for (Distribution d : page.getContent()) {
+            if (d.getDonationId() != null) {
+                donationIds.add(d.getDonationId());
+            }
+        }
+        Map<UUID, String> collectionTitleByDonation = new HashMap<>();
+        if (!donationIds.isEmpty()) {
+            for (CollectionOperation col : collectionRepository.findActiveByDonationIds(donationIds)) {
+                for (UUID did : col.getDonationIds()) {
+                    collectionTitleByDonation.putIfAbsent(did, col.getTitle());
+                }
+            }
+        }
+        Map<UUID, DonationInfo> fetchedInfo = new HashMap<>();
+        return page.map(d -> {
+            String desc = d.getDonationDescription();
+            String cond = d.getDonationCondition();
+            String city = d.getDonationPickupCity();
+            String notes = d.getDonationNotes();
+            if (desc == null && d.getDonationId() != null) {
+                DonationInfo info = fetchedInfo.computeIfAbsent(d.getDonationId(), id -> {
+                    try {
+                        return donationClient.getById(id);
+                    } catch (Exception ex) {
+                        log.debug("Enrichissement don {} indisponible : {}", id, ex.getMessage());
+                        return null;
+                    }
+                });
+                if (info != null) {
+                    desc = info.description();
+                    cond = info.condition() != null ? info.condition().name() : null;
+                    city = info.pickupCity();
+                    notes = info.notes();
+                }
+            }
+            return DistributionResponse.from(d, desc, cond, city, notes,
+                    collectionTitleByDonation.get(d.getDonationId()));
+        });
     }
 
     /**
@@ -250,6 +315,14 @@ public class LogisticsService {
         confirmation.setComment(req.comment());
         confirmation.setConfirmedByUserId(user.userId());
         dist.setReceptionConfirmation(confirmation);
+        if (dist.hasIssueReported() && !dist.isIssueResolved()) {
+            dist.setIssueResolved(Boolean.TRUE);
+            dist.setIssueResolvedAt(LocalDateTime.now());
+            if (dist.getIssueResolutionNote() == null || dist.getIssueResolutionNote().isBlank()) {
+                dist.setIssueResolutionNote("Résolu suite à la confirmation de réception par l'établissement.");
+            }
+            distributionRepository.save(dist);
+        }
         confirmationRepository.save(confirmation);
 
         // Si tout le stock du don est alloue et qu'il ne reste plus aucune distribution en attente de confirmation,
@@ -278,5 +351,61 @@ public class LogisticsService {
                 confirmation.getReceivedAt()));
 
         return DistributionResponse.from(dist);
+    }
+
+    /**
+     * Permet a la structure beneficiaire destinataire de signaler une non-reception ou une erreur sur le don recu
+     * afin que le responsable logistique soit informe et puisse intervenir.
+     */
+    @Transactional
+    public DistributionResponse reportDeliveryIssue(UUID distributionId, AuthenticatedUser user,
+                                                    ReportDeliveryIssueRequest req) {
+        Distribution dist = distributionRepository.findById(distributionId)
+                .orElseThrow(() -> ApiException.notFound("Distribution introuvable."));
+
+        boolean isAdmin = "ADMIN".equals(user.role());
+        boolean isOwnerBeneficiary = "BENEFICIARY".equals(user.role())
+                && user.structureId() != null
+                && user.structureId().equals(dist.getBeneficiaryStructureId());
+        if (!isAdmin && !isOwnerBeneficiary) {
+            throw ApiException.forbidden(
+                    "Seul l'établissement destinataire peut signaler une anomalie sur cette livraison.");
+        }
+        if (dist.isConfirmed()) {
+            throw ApiException.conflict(
+                    "Impossible de signaler une anomalie : la réception de ce lot a déjà été confirmée.");
+        }
+
+        String normalizedType = req.issueType().trim().toUpperCase();
+        if (!ALLOWED_ISSUE_TYPES.contains(normalizedType)) {
+            throw ApiException.badRequest("Type d'anomalie non reconnu.");
+        }
+
+        dist.setIssueReported(Boolean.TRUE);
+        dist.setIssueType(normalizedType);
+        dist.setIssueComment(req.comment().trim());
+        dist.setIssueReportedAt(LocalDateTime.now());
+        dist.setIssueReportedByUserId(user.userId());
+        dist.setIssueResolved(Boolean.FALSE);
+        dist.setIssueResolutionNote(null);
+        dist.setIssueResolvedAt(null);
+        return DistributionResponse.from(distributionRepository.save(dist));
+    }
+
+    /** Permet a l'agent logistique (ou ADMIN) de repondre et marquer comme traite un signalement de livraison. */
+    @Transactional
+    public DistributionResponse resolveDeliveryIssue(UUID distributionId, ResolveDeliveryIssueRequest req) {
+        Distribution dist = distributionRepository.findById(distributionId)
+                .orElseThrow(() -> ApiException.notFound("Distribution introuvable."));
+        if (!dist.hasIssueReported()) {
+            throw ApiException.conflict("Aucune anomalie n'est signalée sur cette livraison.");
+        }
+        dist.setIssueResolved(Boolean.TRUE);
+        dist.setIssueResolvedAt(LocalDateTime.now());
+        String note = req != null && req.resolutionNote() != null && !req.resolutionNote().isBlank()
+                ? req.resolutionNote().trim()
+                : "Anomalie prise en charge par l'équipe logistique.";
+        dist.setIssueResolutionNote(note);
+        return DistributionResponse.from(distributionRepository.save(dist));
     }
 }

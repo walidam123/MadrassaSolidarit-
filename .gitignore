@@ -11,3 +11,4 @@ frontend-react/.env.*
 *.log
 frontend-react/node_modules/
 frontend-react/dist/
+docs/

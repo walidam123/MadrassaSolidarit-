@@ -45,6 +45,8 @@ export interface StructureResponse {
   province?: string;
   city: string;
   address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   description?: string;
   documentUrl?: string;
   validationStatus: ValidationStatus;
@@ -113,6 +115,7 @@ export interface MaterialDonationResponse {
   remainingQuantity: number;
   deliveredQuantity: number;
   pickupCity: string;
+  notes?: string | null;
   status: MaterialDonationStatus;
   createdAt?: string;
 }
@@ -167,6 +170,31 @@ export interface ReceptionConfirmationDto {
   confirmedByUserId: string;
 }
 
+export type DeliveryIssueType =
+  | 'NOT_RECEIVED'
+  | 'WRONG_QUANTITY'
+  | 'DAMAGED_ITEMS'
+  | 'WRONG_ITEMS'
+  | 'OTHER';
+
+export const DELIVERY_ISSUE_LABELS: Record<string, string> = {
+  NOT_RECEIVED: 'Don non reçu',
+  WRONG_QUANTITY: 'Quantité incorrecte ou manquante',
+  DAMAGED_ITEMS: 'Matériel endommagé',
+  WRONG_ITEMS: 'Matériel non conforme à l’affectation',
+  OTHER: 'Autre anomalie',
+};
+
+export interface DeliveryIssueDto {
+  type: DeliveryIssueType | string;
+  comment: string;
+  reportedAt: string;
+  reportedByUserId: string;
+  resolved: boolean;
+  resolutionNote?: string | null;
+  resolvedAt?: string | null;
+}
+
 export interface DistributionResponse {
   id: string;
   donationId: string;
@@ -175,8 +203,14 @@ export interface DistributionResponse {
   allocatedQuantity: number;
   sourceType: string;
   distributionDate: string;
+  donationDescription?: string | null;
+  donationCondition?: ItemCondition | string | null;
+  donationPickupCity?: string | null;
+  donationNotes?: string | null;
+  collectionTitle?: string | null;
   confirmed: boolean;
   confirmation?: ReceptionConfirmationDto | null;
+  issue?: DeliveryIssueDto | null;
 }
 
 export interface PublicImpactSummary {

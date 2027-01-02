@@ -186,4 +186,31 @@ class StructureServiceTest {
         assertEquals(ValidationStatus.PENDING, res.validationStatus());
         assertNull(res.rejectionReason());
     }
+
+    @Test
+    void getPublicApproved_returnsPublicFieldsAndHidesDocumentUrl() {
+        structure.approve();
+        structure.setAddress("12 Avenue Mohammed V");
+        structure.setCity("Agadir");
+        structure.setLatitude(30.4278);
+        structure.setLongitude(-9.5981);
+        structure.setDocumentUrl("https://private/doc.pdf");
+        when(structureRepository.findByIdAndValidationStatus(structureId, ValidationStatus.APPROVED))
+                .thenReturn(Optional.of(structure));
+
+        StructureResponse res = structureService.getPublicApproved(structureId);
+
+        assertEquals("12 Avenue Mohammed V", res.address());
+        assertEquals(30.4278, res.latitude());
+        assertEquals(-9.5981, res.longitude());
+        assertNull(res.documentUrl());
+        assertNull(res.rejectionReason());
+    }
+
+    @Test
+    void getPublicApproved_pendingStructure_throwsNotFound() {
+        when(structureRepository.findByIdAndValidationStatus(structureId, ValidationStatus.APPROVED))
+                .thenReturn(Optional.empty());
+        assertThrows(NotFoundException.class, () -> structureService.getPublicApproved(structureId));
+    }
 }

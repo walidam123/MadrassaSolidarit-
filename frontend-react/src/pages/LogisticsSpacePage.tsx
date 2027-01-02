@@ -1,19 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BarChart3, CalendarClock, Check, CheckCircle2, Loader2, PackageCheck, Send, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, CalendarClock, Check, CheckCircle2, Loader2, PackageCheck, Send, X } from 'lucide-react';
 import { adminApi, analyticsApi, donationsApi, logisticsApi, mediaApi, needsApi } from '../api/services';
 import { extractErrorMessage } from '../api/http';
 import { useToast } from '../context/ToastContext';
 import { StatusBadge } from '../components/StatusBadge';
 import { AnalyticsCharts } from '../components/AnalyticsCharts';
 import { PaginationBar } from '../components/PaginationBar';
-import type {
-  CollectionResponse,
-  DashboardResponse,
-  DistributionResponse,
-  MaterialDonationResponse,
-  MaterialDonationStatus,
-  NeedResponse,
-  StructureResponse,
+import {
+  DELIVERY_ISSUE_LABELS,
+  type CollectionResponse,
+  type DashboardResponse,
+  type DistributionResponse,
+  type MaterialDonationResponse,
+  type MaterialDonationStatus,
+  type NeedResponse,
+  type StructureResponse,
 } from '../types';
 
 const PIPELINE_STEPS: Array<{ key: string; label: string }> = [
@@ -76,6 +77,10 @@ export const LogisticsSpacePage: React.FC = () => {
   const [distStructureId, setDistStructureId] = useState('');
   const [distNeedId, setDistNeedId] = useState('');
   const [distQty, setDistQty] = useState(1);
+
+  // Traitement des anomalies signalees par les structures beneficiaires
+  const [resolvingDistId, setResolvingDistId] = useState<string | null>(null);
+  const [resolutionNote, setResolutionNote] = useState('');
 
   const loadMaterialDonations = useCallback(async () => {
     try {
@@ -242,6 +247,22 @@ export const LogisticsSpacePage: React.FC = () => {
     (m) => m.status === 'COLLECTED' && m.remainingQuantity > 0
   );
   const selectedDistDonation = distributableDonations.find((d) => d.id === distDonationId) || null;
+  const openIssuesCount = distributions.filter((d) => d.issue && !d.issue.resolved).length;
+
+  const handleResolveIssue = async (distId: string) => {
+    setBusyId(distId);
+    try {
+      await logisticsApi.resolveDeliveryIssue(distId, resolutionNote.trim() || undefined);
+      setResolvingDistId(null);
+      setResolutionNote('');
+      toast.success('Anomalie marquée comme prise en charge et réponse envoyée à l’établissement.');
+      await loadDistributions();
+    } catch (err) {
+      toast.error(extractErrorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   // Quand l'utilisateur choisit un don source a affecter, ajuste le max et pre-selectionne le besoin lie si present
   const handleSelectDistDonation = (id: string) => {
@@ -306,6 +327,8 @@ export const LogisticsSpacePage: React.FC = () => {
       await loadAll();
     } catch (err) {
       toast.error(extractErrorMessage(err));
+      // Resynchronise immediatement l'UI avec l'etat reel du backend en cas d'erreur reseau/conflit
+      await loadAll();
     } finally {
       setBusyId(null);
     }
@@ -412,6 +435,14 @@ export const LogisticsSpacePage: React.FC = () => {
           >
             <Send className="h-3.5 w-3.5" />
             Affectations ({distributableDonations.length} dispo)
+            {openIssuesCount > 0 && (
+              <span
+                className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                title="Anomalies de livraison signalées"
+              >
+                {openIssuesCount} !
+              </span>
+            )}
           </button>
           <button
             onClick={() => setTab('dashboard')}
@@ -877,6 +908,20 @@ export const LogisticsSpacePage: React.FC = () => {
 
           <div className="card space-y-3 lg:col-span-7">
             <h2 className="text-base font-bold text-slate-900">Suivi des distributions jusqu’à réception</h2>
+            {openIssuesCount > 0 && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <div>
+                  <p className="font-bold">
+                    {openIssuesCount} anomalie{openIssuesCount > 1 ? 's' : ''} de livraison signalée
+                    {openIssuesCount > 1 ? 's' : ''} par des établissements bénéficiaires
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-rose-800">
+                    Consultez le motif ci-dessous et répondez pour informer l’établissement de la prise en charge.
+                  </p>
+                </div>
+              </div>
+            )}
             {distributions.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
                 Aucune distribution affectée pour le moment.
@@ -911,11 +956,11 @@ export const LogisticsSpacePage: React.FC = () => {
                               )}
                               <div>
                                 <p className="font-semibold text-slate-800">
-                                  {don ? don.description : `Don #${d.donationId.slice(0, 8)}`}
+                                  {d.donationDescription || (don ? don.description : `Don #${d.donationId.slice(0, 8)}`)}
                                 </p>
-                                {col && (
+                                {(d.collectionTitle || col) && (
                                   <p className="text-[11px] text-slate-500">
-                                    Collecte : {col.title}
+                                    Collecte : {d.collectionTitle || col?.title}
                                   </p>
                                 )}
                               </div>
@@ -931,8 +976,66 @@ export const LogisticsSpacePage: React.FC = () => {
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 Reçu ({d.confirmation.receivedQuantity} u.)
                               </span>
+                            ) : d.issue && !d.issue.resolved ? (
+                              <div className="space-y-1.5 rounded-lg border border-rose-200 bg-rose-50/90 p-2 text-[11px]">
+                                <div className="flex items-center gap-1 font-bold text-rose-800">
+                                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                                  <span>{DELIVERY_ISSUE_LABELS[d.issue.type] || d.issue.type}</span>
+                                </div>
+                                <p className="text-rose-900">« {d.issue.comment} »</p>
+                                {resolvingDistId === d.id ? (
+                                  <div className="space-y-1.5 pt-1">
+                                    <input
+                                      type="text"
+                                      value={resolutionNote}
+                                      onChange={(e) => setResolutionNote(e.target.value)}
+                                      placeholder="Réponse / action entreprise..."
+                                      className="input-field !py-1 !text-[11px]"
+                                    />
+                                    <div className="flex gap-1">
+                                      <button
+                                        type="button"
+                                        disabled={busyId === d.id}
+                                        onClick={() => handleResolveIssue(d.id)}
+                                        className="btn-primary !px-2 !py-1 !text-[11px]"
+                                      >
+                                        {busyId === d.id && <Loader2 className="h-3 w-3 animate-spin" />}
+                                        Marquer traité
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setResolvingDistId(null);
+                                          setResolutionNote('');
+                                        }}
+                                        className="btn-secondary !px-2 !py-1 !text-[11px]"
+                                      >
+                                        Annuler
+                                      </button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResolvingDistId(d.id);
+                                      setResolutionNote('');
+                                    }}
+                                    className="font-semibold text-rose-700 hover:underline"
+                                  >
+                                    Répondre & résoudre →
+                                  </button>
+                                )}
+                              </div>
                             ) : (
-                              <StatusBadge value="IN_DELIVERY" />
+                              <div className="space-y-1">
+                                <StatusBadge value="IN_DELIVERY" />
+                                {d.issue && d.issue.resolved && (
+                                  <p className="text-[10px] font-medium text-emerald-700">
+                                    Anomalie traitée : {d.issue.resolutionNote}
+                                  </p>
+                                )}
+                              </div>
                             )}
                           </td>
                         </tr>

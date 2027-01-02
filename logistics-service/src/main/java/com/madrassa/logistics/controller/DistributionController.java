@@ -3,6 +3,8 @@ package com.madrassa.logistics.controller;
 import com.madrassa.logistics.dto.ConfirmReceptionRequest;
 import com.madrassa.logistics.dto.CreateDistributionRequest;
 import com.madrassa.logistics.dto.DistributionResponse;
+import com.madrassa.logistics.dto.ReportDeliveryIssueRequest;
+import com.madrassa.logistics.dto.ResolveDeliveryIssueRequest;
 import com.madrassa.logistics.security.AuthenticatedUser;
 import com.madrassa.logistics.service.LogisticsService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -16,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -62,5 +65,22 @@ public class DistributionController {
                                         @AuthenticationPrincipal AuthenticatedUser user,
                                         @Valid @RequestBody ConfirmReceptionRequest request) {
         return logisticsService.confirmReception(id, user, request);
+    }
+
+    @PostMapping("/{id}/report-issue")
+    @PreAuthorize("hasAnyRole('BENEFICIARY','ADMIN')")
+    @Operation(summary = "Signale une non-reception ou une erreur sur le don a destination de la logistique")
+    public DistributionResponse reportIssue(@PathVariable UUID id,
+                                            @AuthenticationPrincipal AuthenticatedUser user,
+                                            @Valid @RequestBody ReportDeliveryIssueRequest request) {
+        return logisticsService.reportDeliveryIssue(id, user, request);
+    }
+
+    @PatchMapping("/{id}/resolve-issue")
+    @PreAuthorize("hasAnyRole('LOGISTICS','ADMIN')")
+    @Operation(summary = "Marque une anomalie de livraison comme prise en charge avec note de reponse")
+    public DistributionResponse resolveIssue(@PathVariable UUID id,
+                                             @Valid @RequestBody(required = false) ResolveDeliveryIssueRequest request) {
+        return logisticsService.resolveDeliveryIssue(id, request);
     }
 }

@@ -1,5 +1,6 @@
 FROM maven:3.9-eclipse-temurin-17 AS build
 ARG MODULE
+ENV MAVEN_OPTS="-Xmx384m -XX:+UseSerialGC"
 WORKDIR /build
 COPY . .
 RUN --mount=type=cache,target=/root/.m2 mvn -B -q -pl ${MODULE} -am package -DskipTests
